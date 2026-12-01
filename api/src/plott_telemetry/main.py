@@ -14,6 +14,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 
 from plott_telemetry.config import Settings
 from plott_telemetry.db.engine import create_engine, get_session
+from plott_telemetry.ingest.router import router as ingest_router
 
 logger = logging.getLogger("plott_telemetry.request")
 HTTP_METHODS = frozenset(
@@ -36,6 +37,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(lifespan=lifespan, openapi_url=None)
     app.state.settings = settings
+    app.include_router(ingest_router)
 
     @app.middleware("http")
     async def log_request(request: Request, call_next: RequestResponseEndpoint) -> Response:
