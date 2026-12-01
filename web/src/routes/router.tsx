@@ -2,9 +2,10 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   type RouterHistory,
 } from "@tanstack/react-router";
-import { Dashboard, Placeholder } from "./Dashboard";
+import { Dashboard } from "./Dashboard";
 import { Login } from "./Login";
 import { validateDays } from "./period";
 
@@ -23,31 +24,31 @@ const dashboard = createRoute({
 const overview = createRoute({
   getParentRoute: () => dashboard,
   path: "/",
-  component: () => <Placeholder title="Overview" />,
+  component: lazyRouteComponent(() => import("./Overview"), "Overview"),
 });
 
 const tools = createRoute({
   getParentRoute: () => dashboard,
   path: "/tools",
-  component: () => <Placeholder title="MCP Tools" />,
+  component: lazyRouteComponent(() => import("./Tools"), "Tools"),
 });
 
 const commands = createRoute({
   getParentRoute: () => dashboard,
   path: "/commands",
-  component: () => <Placeholder title="CLI Commands" />,
+  component: lazyRouteComponent(() => import("./Commands"), "Commands"),
 });
 
 const environment = createRoute({
   getParentRoute: () => dashboard,
   path: "/environment",
-  component: () => <Placeholder title="Environment" />,
+  component: lazyRouteComponent(() => import("./Environment"), "Environment"),
 });
 
 const ingest = createRoute({
   getParentRoute: () => dashboard,
   path: "/ingest",
-  component: () => <Placeholder title="Ingest Health" />,
+  component: lazyRouteComponent(() => import("./Ingest"), "Ingest"),
 });
 
 const login = createRoute({

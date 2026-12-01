@@ -1,5 +1,5 @@
-import { queryOptions } from "@tanstack/react-query";
-import { api, requireData } from "./client";
+import { QueryCache, QueryClient, queryOptions } from "@tanstack/react-query";
+import { ApiError, api, requireData } from "./client";
 
 export const authMe = () =>
   queryOptions({
@@ -10,6 +10,31 @@ export const authMe = () =>
     },
     retry: false,
   });
+
+export function createAppQueryClient() {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: (count, error) =>
+          count < 2 && !(error instanceof ApiError && error.status === 401),
+      },
+    },
+    queryCache: new QueryCache({
+      onError: (error, query) => {
+        if (
+          query.queryKey[0] !== "stats" ||
+          !(error instanceof ApiError) ||
+          error.status !== 401
+        )
+          return;
+
+        void client.cancelQueries(authMe());
+        client.setQueryData(authMe().queryKey, null);
+      },
+    }),
+  });
+  return client;
+}
 
 export const overview = (days: number) =>
   queryOptions({

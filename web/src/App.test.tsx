@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import {
   cleanup,
@@ -7,8 +7,11 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { components, paths } from "./api/generated";
+import { createAppQueryClient } from "./api/queries";
 import { createAppRouter } from "./routes/router";
 
 const fetchRequest = vi.hoisted(() => {
@@ -18,10 +21,146 @@ const fetchRequest = vi.hoisted(() => {
   return mock;
 });
 
+type Schema = components["schemas"];
+type StatsResponses = {
+  [Path in Extract<
+    keyof paths,
+    `/v1/stats/${string}`
+  >]: paths[Path]["get"]["responses"][200]["content"]["application/json"];
+};
+
+const zero: Schema["UsageTotals"] = {
+  active_installs: 0,
+  sessions: 0,
+  cli_commands: 0,
+  mcp_tool_calls: 0,
+  mcp_error_calls: 0,
+  mcp_error_rate: 0,
+};
+const day = "2026-12-01";
+const emptyEnvironment: Schema["Environment"] = {
+  plott_versions: [],
+  mcp_clients: [],
+  os: [],
+  arch: [],
+  node_versions: [],
+  ci: [],
+};
+const emptyStats: StatsResponses = {
+  "/v1/stats/overview": {
+    current: zero,
+    previous: zero,
+    daily: [
+      {
+        day,
+        active_installs: 0,
+        sessions: 0,
+        cli_commands: 0,
+        mcp_calls: 0,
+        mcp_errors: 0,
+      },
+    ],
+  },
+  "/v1/stats/tools": [],
+  "/v1/stats/commands": [],
+  "/v1/stats/environment": emptyEnvironment,
+  "/v1/stats/ingest-health": {
+    accepted_events: 0,
+    rejected_events: 0,
+    rejection_rate: 0,
+    daily: [{ day, accepted: 0, rejected: 0 }],
+    reasons: [],
+  },
+};
+
+const bucket = { unique_installs: 12, event_count: 63 };
+const populatedStats: StatsResponses = {
+  "/v1/stats/overview": {
+    current: {
+      active_installs: 12,
+      sessions: 16,
+      cli_commands: 4,
+      mcp_tool_calls: 20,
+      mcp_error_calls: 2,
+      mcp_error_rate: 0.1,
+    },
+    previous: {
+      active_installs: 9,
+      sessions: 15,
+      cli_commands: 2,
+      mcp_tool_calls: 10,
+      mcp_error_calls: 2,
+      mcp_error_rate: 0.2,
+    },
+    daily: [
+      {
+        day,
+        active_installs: 12,
+        sessions: 16,
+        cli_commands: 4,
+        mcp_calls: 20,
+        mcp_errors: 2,
+      },
+    ],
+  },
+  "/v1/stats/tools": [
+    {
+      tool: "batch_design",
+      total_calls: 18,
+      ok_calls: 16,
+      error_calls: 2,
+      error_rate: 2 / 18,
+      errors: [{ error_code: "batch_rejected", count: 2 }],
+    },
+    {
+      tool: "read_guide",
+      total_calls: 2,
+      ok_calls: 2,
+      error_calls: 0,
+      error_rate: 0,
+      errors: [],
+    },
+  ],
+  "/v1/stats/commands": [
+    {
+      command: "export",
+      total_runs: 4,
+      ok_runs: 3,
+      error_runs: 1,
+      success_rate: 0.75,
+    },
+  ],
+  "/v1/stats/environment": {
+    plott_versions: [{ value: "0.2.1", ...bucket }],
+    mcp_clients: [{ value: "codex", ...bucket }],
+    os: [{ value: "darwin", ...bucket }],
+    arch: [{ value: "arm64", ...bucket }],
+    node_versions: [{ value: "24.22", ...bucket }],
+    ci: [
+      { value: false, ...bucket },
+      { value: true, unique_installs: 2, event_count: 4 },
+    ],
+  },
+  "/v1/stats/ingest-health": {
+    accepted_events: 18,
+    rejected_events: 2,
+    rejection_rate: 0.1,
+    daily: [{ day, accepted: 18, rejected: 2 }],
+    reasons: [
+      { reason: "too_large", count: 1 },
+      { reason: "invalid_tool", count: 1 },
+    ],
+  },
+};
+
+let stats: StatsResponses;
+let statsStatus: number;
 let authenticated: boolean;
 
 beforeEach(() => {
   authenticated = false;
+  stats = emptyStats;
+  statsStatus = 200;
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   fetchRequest.mockImplementation(async (request) => {
     const path = new URL(request.url).pathname;
@@ -43,6 +182,11 @@ beforeEach(() => {
       authenticated = false;
       return new Response(null, { status: 204 });
     }
+    if (Object.hasOwn(stats, path) && request.method === "GET") {
+      return authenticated && statsStatus === 200
+        ? Response.json(stats[path as keyof typeof stats])
+        : new Response(null, { status: authenticated ? statsStatus : 401 });
+    }
     throw new Error(`Unexpected request ${request.method} ${path}`);
   });
 });
@@ -57,7 +201,8 @@ function open(path: string) {
   const router = createAppRouter(
     createMemoryHistory({ initialEntries: [path] }),
   );
-  const queryClient = new QueryClient();
+  const queryClient = createAppQueryClient();
+  queryClient.setDefaultOptions({ queries: { retry: false } });
 
   render(
     <QueryClientProvider client={queryClient}>
@@ -104,7 +249,10 @@ describe("dashboard authentication", () => {
   it("clears cached analytics after signing out", async () => {
     authenticated = true;
     const { queryClient, router } = open("/ingest?days=90");
-    queryClient.setQueryData(["stats", "ingest-health", 90], { cached: true });
+    queryClient.setQueryData(
+      ["stats", "tools", 90],
+      populatedStats["/v1/stats/tools"],
+    );
 
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
 
@@ -151,4 +299,162 @@ describe("dashboard period", () => {
       ).toHaveValue("30");
     },
   );
+});
+
+describe("analytics views", () => {
+  beforeEach(() => {
+    authenticated = true;
+    stats = populatedStats;
+  });
+
+  it("compares overview periods and plots a single UTC day", async () => {
+    open("/?days=14");
+
+    const chart = await screen.findByRole("img", { name: /^Daily activity/ });
+    expect(chart.querySelectorAll("circle")).toHaveLength(3);
+    const installs = screen.getByText("Active Installs", { selector: "dt" });
+    expect(installs.parentElement).toHaveTextContent("12");
+    expect(installs.parentElement).toHaveTextContent("+3");
+    expect(screen.getByText("-10 pp")).toBeVisible();
+
+    fireEvent.click(screen.getByText("View daily data"));
+    expect(
+      screen.getByRole("table", { name: "Daily activity" }),
+    ).toHaveTextContent("Dec 1, 2026");
+    expect(
+      await screen.findByRole("link", { name: "View tool usage" }),
+    ).toHaveAttribute("href", "/tools?days=14");
+    expect(
+      screen.getByRole("link", { name: "View error codes" }),
+    ).toHaveAttribute("href", "/tools?days=14#tool-breakdown");
+    expect(screen.getByText("2 errors")).toBeVisible();
+  });
+
+  it("stacks tool outcomes and lists pre-sorted error codes and rates", async () => {
+    open("/tools");
+
+    const chart = await screen.findByRole("img", {
+      name: /^Top tools by calls/,
+    });
+    expect(chart.querySelector('g[aria-label="bar"] rect')).toBeInTheDocument();
+    const table = screen.getByRole("table", { name: "MCP tool breakdown" });
+    const rows = within(table).getAllByRole("row");
+    expect(rows[1]).toHaveTextContent("batch_design");
+    expect(rows[1]).toHaveTextContent("11.11%");
+    expect(rows[1]).toHaveTextContent("batch_rejected × 2");
+    expect(rows[2]).toHaveTextContent("read_guide");
+  });
+
+  it("charts command outcomes and shows the success rate", async () => {
+    open("/commands");
+
+    expect(
+      await screen.findByRole("img", { name: /^Command runs/ }),
+    ).toBeVisible();
+    const table = screen.getByRole("table", { name: "CLI command breakdown" });
+    expect(
+      within(table).getByRole("rowheader", { name: "export" }),
+    ).toBeVisible();
+    expect(within(table).getByRole("cell", { name: "75%" })).toBeVisible();
+  });
+
+  it("charts six environment breakdowns and exposes both measures", async () => {
+    open("/environment");
+
+    const versionChart = await screen.findByRole("img", {
+      name: /^Plott Versions/,
+    });
+    expect(versionChart).toHaveTextContent("0.2.1");
+    expect(screen.getAllByRole("img")).toHaveLength(6);
+    expect(screen.getByRole("img", { name: /^CI vs Local/ })).toHaveTextContent(
+      "Local",
+    );
+    expect(screen.getByRole("img", { name: /^MCP Clients/ })).toHaveTextContent(
+      "codex",
+    );
+    fireEvent.click(screen.getByText("for Plott Versions"));
+    const table = screen.getByRole("table", { name: "Plott Versions" });
+    expect(within(table).getByRole("cell", { name: "12" })).toBeVisible();
+    expect(within(table).getByRole("cell", { name: "63" })).toBeVisible();
+  });
+
+  it("shows ingest totals, a single-day chart, and both kinds of rejection reason", async () => {
+    open("/ingest");
+
+    expect(
+      await screen.findByRole("img", { name: /^Daily accepted vs rejected/ }),
+    ).toBeVisible();
+    expect(screen.getByText("Accepted Events").parentElement).toHaveTextContent(
+      "18",
+    );
+    expect(screen.getByText("Rejected Events").parentElement).toHaveTextContent(
+      "2",
+    );
+    expect(screen.getByText("10%")).toBeVisible();
+    const table = screen.getByRole("table", { name: "Rejection reasons" });
+    expect(
+      within(table).getByRole("rowheader", { name: "too_large" }),
+    ).toBeVisible();
+    expect(
+      within(table).getByRole("rowheader", { name: "invalid_tool" }),
+    ).toBeVisible();
+  });
+
+  it.each([
+    ["/", "No data for this period."],
+    ["/tools", "No MCP tool calls for this period."],
+    ["/commands", "No CLI command runs for this period."],
+    ["/environment", "No environment data for this period."],
+    ["/ingest", "No accepted or rejected data for this period."],
+  ])("shows an empty state without SVGs for %s", async (path, message) => {
+    stats = emptyStats;
+    open(path);
+
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.getByText("plott-telemetry seed")).toBeVisible();
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+
+  it("shows loading before an API error and lets the user retry", async () => {
+    statsStatus = 503;
+    const fetch = fetchRequest.getMockImplementation();
+    let release: () => void = () => {};
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fetchRequest.mockImplementation(async (request) => {
+      if (new URL(request.url).pathname === "/v1/stats/tools") await pending;
+      if (!fetch) throw new Error("Missing fetch mock");
+      return fetch(request);
+    });
+    open("/tools");
+
+    expect(await screen.findByText("Loading analytics…")).toBeInTheDocument();
+    release();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not load analytics",
+    );
+    statsStatus = 200;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(
+      await screen.findByRole("table", { name: "MCP tool breakdown" }),
+    ).toBeVisible();
+  });
+
+  it("clears cached stats and redirects on a stats 401 after dashboard mount", async () => {
+    const { router, queryClient } = open("/tools?days=14");
+    expect(
+      await screen.findByRole("table", { name: "MCP tool breakdown" }),
+    ).toBeVisible();
+
+    statsStatus = 401;
+    await queryClient.invalidateQueries({ queryKey: ["stats"] });
+
+    expect(
+      await screen.findByRole("heading", { name: "Sign in" }),
+    ).toBeVisible();
+    expect(router.state.location.pathname).toBe("/login");
+    expect(router.state.location.search.days).toBe(14);
+    expect(queryClient.getQueriesData({ queryKey: ["stats"] })).toHaveLength(0);
+  });
 });

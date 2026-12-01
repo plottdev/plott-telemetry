@@ -1,17 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
-import { ApiError } from "./api/client";
+import { createAppQueryClient } from "./api/queries";
 import { createAppRouter } from "./routes/router";
 
 const router = createAppRouter();
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: (count, error) =>
-        count < 2 && !(error instanceof ApiError && error.status === 401),
-    },
-  },
-});
+const queryClient = createAppQueryClient();
 
 export function App() {
   return (

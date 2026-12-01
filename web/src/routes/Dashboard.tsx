@@ -6,9 +6,10 @@ import {
   useNavigate,
   useSearch,
 } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ApiError, api } from "../api/client";
 import { authMe } from "../api/queries";
+import { ErrorBanner, LoadingSkeleton } from "../components/ui/QueryStates";
 import { periods, validateDays } from "./period";
 
 const tabs = [
@@ -21,26 +22,28 @@ const tabs = [
 
 export function Dashboard() {
   const session = useQuery(authMe());
+  const queryClient = useQueryClient();
   const { days } = useSearch({ from: "__root__" });
+
+  useEffect(() => {
+    if (session.data === null)
+      queryClient.removeQueries({ queryKey: ["stats"] });
+  }, [session.data, queryClient]);
 
   if (session.isPending) {
     return (
       <main className="p-6">
-        <p role="status">Checking session…</p>
+        <LoadingSkeleton message="Checking session…" />
       </main>
     );
   }
   if (session.isError) {
     return (
-      <main className="space-y-3 p-6">
-        <p role="alert">Could not check your session.</p>
-        <button
-          className="control"
-          type="button"
-          onClick={() => session.refetch()}
-        >
-          Try again
-        </button>
+      <main className="p-6">
+        <ErrorBanner
+          message="Could not check your session."
+          retry={() => void session.refetch()}
+        />
       </main>
     );
   }
@@ -78,8 +81,11 @@ function DashboardShell() {
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[14rem_minmax(0,1fr)]">
       <aside className="border-b border-line bg-surface p-5 md:border-r md:border-b-0 md:p-6">
-        <p className="brand mb-4 md:mb-8">Plott Telemetry</p>
-        <nav className="flex flex-wrap gap-1 md:grid" aria-label="Dashboard">
+        <p className="brand mb-4 md:mb-9">
+          <span className="brand-mark" aria-hidden="true" />
+          Plott Telemetry
+        </p>
+        <nav className="flex flex-wrap gap-1.5 md:grid" aria-label="Dashboard">
           {tabs.map(({ to, label }) => (
             <Link
               key={to}
@@ -94,14 +100,14 @@ function DashboardShell() {
         </nav>
       </aside>
 
-      <div>
+      <div className="min-w-0">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-5 py-3 md:px-8">
           <div className="flex items-center gap-3">
             <label className="text-sm text-muted" htmlFor="period">
               Period
             </label>
             <select
-              className="control font-mono"
+              className="control period-control"
               id="period"
               value={days}
               onChange={(event) => {
@@ -115,7 +121,7 @@ function DashboardShell() {
             >
               {periods.map((days) => (
                 <option key={days} value={days}>
-                  {days}d
+                  Last {days} days
                 </option>
               ))}
             </select>
@@ -129,7 +135,7 @@ function DashboardShell() {
             {pending ? "Signing out…" : "Sign out"}
           </button>
         </header>
-        <main className="mx-auto max-w-7xl px-5 py-8 md:px-8">
+        <main className="mx-auto max-w-7xl px-5 py-6 md:px-8 md:py-9">
           {error && (
             <p className="mb-4 text-sm text-danger" role="alert">
               {error}
@@ -139,21 +145,5 @@ function DashboardShell() {
         </main>
       </div>
     </div>
-  );
-}
-
-export function Placeholder({ title }: { title: string }) {
-  return (
-    <section aria-labelledby="dashboard-title">
-      <h1
-        id="dashboard-title"
-        className="mb-5 text-3xl font-semibold tracking-tight"
-      >
-        {title}
-      </h1>
-      <p className="rounded-lg border border-line bg-surface p-6 text-sm text-muted">
-        Analytics for this view are in development.
-      </p>
-    </section>
   );
 }
