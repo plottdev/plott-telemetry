@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
@@ -36,6 +36,7 @@ async def run_rollup(
         RawEvent.node_version,
         RawEvent.ci,
     )
+    # shortcut: schedule well after 00:00 UTC, reprocess rolled-up days if late commits are missed.
     rolled_up = select(1).where(DailyUsageRollup.day == day).exists()
     groups = (
         select(
@@ -71,9 +72,10 @@ async def run_rollup(
 
     rows_purged = 0
     if purge_raw:
+        cutoff = datetime.combine(today - timedelta(days=365), time.min, UTC)
         deleted = (
             delete(RawEvent)
-            .where(day < today - timedelta(days=365))
+            .where(RawEvent.received_hour < cutoff)
             .returning(RawEvent.id)
             .cte("deleted")
         )

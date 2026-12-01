@@ -94,10 +94,11 @@ REJECTION_REASONS = frozenset(get_args(RejectionReason))
 
 HEX_ID = re.compile(r"[0-9a-fA-F]{64}")
 PLOTT_VERSION = re.compile(
-    r"\d{1,3}\.\d{1,3}\.\d{1,3}(?:-[0-9A-Za-z.-]{1,16})?(?:\+[0-9A-Za-z.-]{1,16})?"
+    r"\d{1,3}\.\d{1,3}\.\d{1,3}(?:-[0-9A-Za-z.-]{1,16})?(?:\+[0-9A-Za-z.-]{1,16})?",
+    re.ASCII,
 )
-NODE_VERSION = re.compile(r"\d{1,3}\.\d{1,3}")
-MCP_CLIENT_VERSION = re.compile(r"\d{1,4}\.\d{1,4}")
+NODE_VERSION = re.compile(r"\d{1,3}\.\d{1,3}", re.ASCII)
+MCP_CLIENT_VERSION = re.compile(r"\d{1,4}\.\d{1,4}", re.ASCII)
 
 
 class BatchFields(TypedDict):

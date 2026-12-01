@@ -244,6 +244,7 @@ async def test_batch_size_limit(
         ({"Content-Type": "application/json"}, b'{"private-payload": ', "malformed_json"),
         ({"Content-Type": "application/json"}, b'{"private-payload": NaN}', "malformed_json"),
         ({"Content-Type": "application/json"}, b"\xff", "malformed_json"),
+        ({"Content-Type": "application/json"}, b"[" * 16_000, "malformed_json"),
     ],
 )
 async def test_invalid_transport(
@@ -339,6 +340,10 @@ async def test_invalid_context(
         (
             {"arch": "s390", "mcpClientVersion": "1234.5678"},
             {"arch": "s390", "mcp_client_version": "1234.5678"},
+        ),
+        (
+            {"plott": "١.٢.٣", "node": "२४.२२", "mcpClientVersion": "๒.๑"},
+            {"plott_version": "other", "node_version": "other", "mcp_client_version": None},
         ),
     ],
 )
