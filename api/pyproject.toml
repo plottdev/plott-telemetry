@@ -6,6 +6,7 @@ requires-python = ">=3.13"
 dependencies = [
     "alembic",
     "fastapi",
+    "mcp>=1.0,<2",
     "psycopg[binary]",
     "pydantic-settings",
     "sqlalchemy[asyncio]>=2.0,<2.1",

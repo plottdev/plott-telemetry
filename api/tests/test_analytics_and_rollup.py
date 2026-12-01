@@ -12,14 +12,6 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from plott_telemetry.analytics.queries import (
-    CliCommandUsage,
-    DailyIngest,
-    DailyUsage,
-    EnvironmentBucket,
-    McpToolUsage,
-    RejectionCount,
-    ToolError,
-    UsageTotals,
     query_cli_commands,
     query_environment,
     query_ingest_health,
@@ -29,6 +21,16 @@ from plott_telemetry.analytics.queries import (
 from plott_telemetry.analytics.rollup import RollupSummary, run_rollup
 from plott_telemetry.cli import _seed
 from plott_telemetry.db.models import DailyUsageRollup, IngestRejection, RawEvent
+from plott_telemetry.stats.schemas import (
+    CliCommandUsage,
+    DailyIngest,
+    DailyUsage,
+    EnvironmentBucket,
+    McpToolUsage,
+    RejectionCount,
+    ToolError,
+    UsageTotals,
+)
 
 NOW = datetime(2026, 4, 5, 0, 30, tzinfo=UTC)
 TODAY = NOW.date()
@@ -391,7 +393,50 @@ async def test_cli_exports_openapi_without_database(
     output = tmp_path / "openapi.json"
     assert await run_cli("export-openapi", "--output", str(output)) == b""
     schema = json.loads(output.read_bytes())
-    assert {"/healthz", "/v1/events"} <= schema["paths"].keys()
+    paths = schema["paths"]
+    stats = {
+        "overview": {"$ref": "#/components/schemas/Overview"},
+        "tools": {"type": "array", "items": {"$ref": "#/components/schemas/McpToolUsage"}},
+        "commands": {"type": "array", "items": {"$ref": "#/components/schemas/CliCommandUsage"}},
+        "environment": {"$ref": "#/components/schemas/Environment"},
+        "ingest-health": {"$ref": "#/components/schemas/IngestHealth"},
+    }
+    assert set(paths) == {
+        "/healthz",
+        "/v1/events",
+        "/v1/auth/me",
+        "/v1/auth/session",
+        *(f"/v1/stats/{route}" for route in stats),
+    }
+    operation_ids = {
+        operation["operationId"] for path in paths.values() for operation in path.values()
+    }
+    assert len(operation_ids) == 10
+    security = [{"AdminBearer": []}, {"AdminSession": []}]
+    for route, fields in stats.items():
+        operation = paths[f"/v1/stats/{route}"]["get"]
+        response_schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
+        assert all(response_schema[key] == value for key, value in fields.items())
+        assert operation["security"] == security
+        parameter = operation["parameters"][0]
+        assert parameter["name"] == "days"
+        assert (
+            parameter["schema"] | {"minimum": 1, "maximum": 180, "default": 30}
+            == parameter["schema"]
+        )
+
+    auth_schema = {"$ref": "#/components/schemas/Authenticated"}
+    login = paths["/v1/auth/session"]["post"]
+    me = paths["/v1/auth/me"]["get"]
+    assert login["requestBody"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/SessionLogin"
+    }
+    assert all(
+        operation["responses"]["200"]["content"]["application/json"]["schema"] == auth_schema
+        for operation in (login, me)
+    )
+    assert me["security"] == security
+    assert paths["/v1/auth/session"]["delete"]["security"] == security
     assert (
         await run_cli("export-openapi")
         == output.read_bytes()

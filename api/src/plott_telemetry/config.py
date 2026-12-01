@@ -1,5 +1,7 @@
 from typing import Literal
+from urllib.parse import urlsplit
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 
 
@@ -10,3 +12,19 @@ class Settings(BaseSettings):
     cors_origins: list[str] = []
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     port: int = 8000
+
+    @field_validator("cors_origins")
+    @classmethod
+    def validate_cors_origins(cls, origins: list[str]) -> list[str]:
+        for origin in origins:
+            url = urlsplit(origin)
+            if (
+                url.scheme not in {"http", "https"}
+                or not url.hostname
+                or url.username is not None
+                or "*" in origin
+                or any(char.isspace() for char in origin)
+                or origin != f"{url.scheme}://{url.netloc}"
+            ):
+                raise ValueError("CORS origins must be explicit HTTP(S) origins")
+        return origins

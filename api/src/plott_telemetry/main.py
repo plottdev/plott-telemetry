@@ -7,14 +7,19 @@ from typing import Annotated
 
 import uvicorn
 from fastapi import Depends, FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, TimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.middleware.base import RequestResponseEndpoint
+from starlette.routing import Route
 
+from plott_telemetry.auth import router as auth_router
 from plott_telemetry.config import Settings
 from plott_telemetry.db.engine import create_engine, get_session
 from plott_telemetry.ingest.router import router as ingest_router
+from plott_telemetry.mcp.server import AdminMcpTransport, build_mcp
+from plott_telemetry.stats.router import router as stats_router
 
 logger = logging.getLogger("plott_telemetry.request")
 HTTP_METHODS = frozenset(
@@ -31,13 +36,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.engine = engine
         app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
         try:
-            yield
+            async with mcp.session_manager.run():
+                yield
         finally:
             await engine.dispose()
 
     app = FastAPI(lifespan=lifespan, openapi_url=None)
     app.state.settings = settings
     app.include_router(ingest_router)
+    app.include_router(auth_router)
+    app.include_router(stats_router)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+    mcp = build_mcp(app, settings)
+    mcp_transport = AdminMcpTransport(mcp.streamable_http_app(), settings)
+    app.router.routes.extend(
+        [
+            Route("/mcp", mcp_transport, name="mcp", include_in_schema=False),
+            Route("/mcp/", mcp_transport, name="mcp_slash", include_in_schema=False),
+        ]
+    )
 
     @app.middleware("http")
     async def log_request(request: Request, call_next: RequestResponseEndpoint) -> Response:

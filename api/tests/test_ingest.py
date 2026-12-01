@@ -367,6 +367,7 @@ async def test_context_normalization(
 async def test_ignored_fields_and_headers_stay_private(
     client: AsyncClient, app: FastAPI, caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.WARNING, logger="httpx")
     caplog.set_level(logging.INFO, logger="plott_telemetry.request")
     headers = {
         "X-Forwarded-For": "192.0.2.1",

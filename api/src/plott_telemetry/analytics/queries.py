@@ -2,92 +2,24 @@ from collections import Counter
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import groupby
 
-from pydantic import BaseModel
 from sqlalchemy import SQLColumnExpression, String, func, literal, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from plott_telemetry.analytics import utc_day, utc_today
 from plott_telemetry.db.models import IngestRejection, RawEvent
-
-
-class UsageTotals(BaseModel):
-    active_installs: int = 0
-    sessions: int = 0
-    mcp_tool_calls: int = 0
-    mcp_error_calls: int = 0
-    mcp_error_rate: float = 0.0
-    cli_commands: int = 0
-
-
-class DailyUsage(BaseModel):
-    day: date
-    active_installs: int = 0
-    sessions: int = 0
-    mcp_calls: int = 0
-    mcp_errors: int = 0
-    cli_commands: int = 0
-
-
-class Overview(BaseModel):
-    current: UsageTotals
-    previous: UsageTotals
-    daily: list[DailyUsage]
-
-
-class ToolError(BaseModel):
-    error_code: str
-    count: int
-
-
-class McpToolUsage(BaseModel):
-    tool: str
-    total_calls: int
-    ok_calls: int
-    error_calls: int
-    error_rate: float
-    errors: list[ToolError]
-
-
-class CliCommandUsage(BaseModel):
-    command: str
-    total_runs: int
-    ok_runs: int
-    error_runs: int
-    success_rate: float
-
-
-class EnvironmentBucket[T: (str, bool)](BaseModel):
-    value: T
-    unique_installs: int
-    event_count: int
-
-
-class Environment(BaseModel):
-    plott_versions: list[EnvironmentBucket[str]]
-    mcp_clients: list[EnvironmentBucket[str]]
-    os: list[EnvironmentBucket[str]]
-    arch: list[EnvironmentBucket[str]]
-    node_versions: list[EnvironmentBucket[str]]
-    ci: list[EnvironmentBucket[bool]]
-
-
-class RejectionCount(BaseModel):
-    reason: str
-    count: int
-
-
-class DailyIngest(BaseModel):
-    day: date
-    accepted: int
-    rejected: int
-
-
-class IngestHealth(BaseModel):
-    accepted_events: int
-    rejected_events: int
-    rejection_rate: float
-    reasons: list[RejectionCount]
-    daily: list[DailyIngest]
+from plott_telemetry.stats.schemas import (
+    CliCommandUsage,
+    DailyIngest,
+    DailyUsage,
+    Environment,
+    EnvironmentBucket,
+    IngestHealth,
+    McpToolUsage,
+    Overview,
+    RejectionCount,
+    ToolError,
+    UsageTotals,
+)
 
 
 def _window(days: int, now: datetime | None) -> tuple[datetime, datetime]:

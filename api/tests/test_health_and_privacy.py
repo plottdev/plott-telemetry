@@ -84,6 +84,7 @@ async def test_rollup_dimensions_with_nulls_are_unique(app: FastAPI) -> None:
 async def test_request_logs_exclude_request_data(
     client: AsyncClient, caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.WARNING, logger="httpx")
     caplog.set_level(logging.INFO, logger="plott_telemetry.request")
     headers = {
         "X-Forwarded-For": "192.0.2.1",
