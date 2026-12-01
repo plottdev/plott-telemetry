@@ -15,7 +15,7 @@ export const plotTheme: PlotOptions = {
   style: {
     background: "transparent",
     color: "var(--muted)",
-    fontFamily: "inherit",
+    fontFamily: "var(--font-mono)",
     fontSize: "11px",
     fontVariantNumeric: "tabular-nums",
   },

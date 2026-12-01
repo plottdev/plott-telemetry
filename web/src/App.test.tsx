@@ -365,7 +365,9 @@ describe("analytics views", () => {
       name: /^Plott Versions/,
     });
     expect(versionChart).toHaveTextContent("0.2.1");
-    expect(screen.getAllByRole("img")).toHaveLength(6);
+    expect(within(screen.getByRole("main")).getAllByRole("img")).toHaveLength(
+      6,
+    );
     expect(screen.getByRole("img", { name: /^CI vs Local/ })).toHaveTextContent(
       "Local",
     );
@@ -412,7 +414,7 @@ describe("analytics views", () => {
 
     expect(await screen.findByText(message)).toBeVisible();
     expect(screen.getByText("plott-telemetry seed")).toBeVisible();
-    expect(screen.queryByRole("img")).toBeNull();
+    expect(within(screen.getByRole("main")).queryByRole("img")).toBeNull();
   });
 
   it("shows loading before an API error and lets the user retry", async () => {

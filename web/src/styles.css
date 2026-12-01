@@ -1,8 +1,12 @@
+@import "./fonts.css";
 @import "tailwindcss";
 
 @theme inline {
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-hover: var(--surface-hover);
+  --color-badge: var(--badge);
   --color-ink: var(--ink);
   --color-muted: var(--muted);
   --color-line: var(--line);
@@ -14,53 +18,94 @@
 
 :root {
   color-scheme: light dark;
-  --canvas: light-dark(#f6f5f2, #15161a);
-  --surface: light-dark(#ffffff, #1d1f25);
-  --ink: light-dark(#1f2332, #f1f0f7);
-  --muted: light-dark(#575d6d, #adb2c2);
-  --line: light-dark(#e1dfdc, #363943);
-  --control-line: light-dark(#858998, #798097);
-  --accent: light-dark(#4144ad, #b4b6ff);
-  --accent-ink: light-dark(#ffffff, #17193b);
-  --danger: light-dark(#a62f42, #ff9aab);
-  --success: light-dark(#146044, #83debb);
-  --chart-primary: light-dark(#4e52bc, #a5a9ff);
-  --chart-success: light-dark(#198463, #64d5af);
-  --chart-error: light-dark(#c44458, #ff8296);
-  --chart-neutral: light-dark(#606d83, #b7c1d9);
-  --display-font: Georgia, "Times New Roman", serif;
+  /* Plott brand typography & tokens (mirrors @plott.dev/brand/tokens.css) */
+  --font-display: "Space Grotesk", Inter, system-ui, sans-serif;
+  --font-ui: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono:
+    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
+    "Liberation Mono", monospace;
+  --radius-island: 10px;
+  --radius-control: 6px;
+
+  --canvas: light-dark(#f5f7f9, #171a21);
+  --surface: light-dark(#ffffff, #1e222b);
+  --surface-raised: light-dark(#f5f7f9, #262b36);
+  --surface-hover: light-dark(#edeff4, #2e3441);
+  --badge: light-dark(#edeff4, #262b36);
+  --line: light-dark(#dce0e6, #313744);
+  --control-line: light-dark(#cdd2da, #414958);
+  --ink: light-dark(#171a21, #e6e9ee);
+  --muted: light-dark(#646c7c, #8a93a3);
+  --accent: light-dark(#47790f, #81c14b);
+  --accent-ink: light-dark(#ffffff, #171a21);
+  --nav-active-bg: light-dark(#eef7e4, #297045);
+  --nav-active-text: light-dark(#2d5a15, #e6e9ee);
+  --component: light-dark(#6b40c9, #b298f9);
+  --activity: light-dark(#bd7221, #ecba82);
+  --grid-dot: light-dark(#cdd2da, #2a2f3a);
+  --shadow: light-dark(#171a211a, #00000059);
+  --island-shadow: 0 4px 16px var(--shadow);
+
+  --danger: light-dark(#b32b3e, #ff8b9c);
+  --success: light-dark(#2d5a15, #81c14b);
+  --chart-primary: var(--accent);
+  --chart-success: var(--accent);
+  --chart-error: light-dark(#c23648, #f27c8c);
+  --chart-neutral: var(--component);
+
   @apply bg-canvas text-ink tabular-nums;
+}
+
+body {
+  font-family: var(--font-ui);
+  background-color: var(--canvas);
+  background-image: radial-gradient(
+    circle,
+    var(--grid-dot) 1px,
+    transparent 1.6px
+  );
+  background-size: 24px 24px;
+  -webkit-font-smoothing: antialiased;
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
 }
 
 @layer components {
   .brand {
-    @apply flex items-center gap-2.5 text-lg font-semibold tracking-tight;
+    @apply flex items-center gap-2.5;
   }
 
-  .brand-mark {
-    @apply relative size-7 shrink-0 rounded-md bg-accent text-accent-ink;
+  .brand-logo img {
+    display: block;
+    height: 1.65rem;
+    width: auto;
   }
 
-  .brand-mark::before {
-    @apply absolute bottom-1.5 left-1.5 h-2 w-0.75 rounded-full bg-current;
-    box-shadow:
-      6px 0 currentColor,
-      12px 0 currentColor;
-    content: "";
-  }
-
-  .brand-mark::after {
-    @apply absolute bottom-3 left-3 h-2 w-0.75 rounded-full bg-current;
-    content: "";
+  .brand-tag {
+    @apply rounded px-1.5 py-0.5 text-[11px] font-medium tracking-wider uppercase text-muted;
+    background: var(--badge);
+    border: 1px solid var(--line);
+    font-family: var(--font-mono);
   }
 
   .control,
   .tab {
-    @apply rounded-md px-3 py-2 text-sm;
+    border-radius: var(--radius-control);
+    @apply px-3 py-2 text-sm;
   }
 
   .control {
     @apply min-h-10 border border-control-line bg-surface disabled:opacity-70;
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease;
+  }
+
+  .control:hover:not(:disabled):not(.primary) {
+    background: var(--surface-hover);
   }
 
   .period-control {
@@ -71,16 +116,26 @@
     @apply border-accent bg-accent font-medium text-accent-ink;
   }
 
+  .primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+
   .tab {
     @apply border border-transparent font-medium text-muted no-underline;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
   }
 
   .tab:hover {
-    @apply bg-canvas text-ink;
+    background: var(--surface-hover);
+    @apply text-ink;
   }
 
   .tab[aria-current="page"] {
-    @apply border-line bg-canvas text-accent;
+    background: var(--nav-active-bg);
+    color: var(--nav-active-text);
+    border-color: color-mix(in srgb, var(--accent) 28%, transparent);
   }
 
   :is(a, button, input, select, summary, .table-scroll):focus-visible {
@@ -93,8 +148,8 @@
   }
 
   .page-heading h1 {
-    @apply text-4xl leading-none tracking-tight md:text-5xl;
-    font-family: var(--display-font);
+    @apply text-3xl font-semibold leading-tight tracking-tight md:text-4xl;
+    font-family: var(--font-display);
   }
 
   .page-heading p,
@@ -115,8 +170,11 @@
   }
 
   .kpi-card,
-  .panel {
-    @apply min-w-0 rounded-xl border border-line bg-surface;
+  .panel,
+  .island-card {
+    border-radius: var(--radius-island);
+    box-shadow: var(--island-shadow);
+    @apply min-w-0 border border-line bg-surface;
   }
 
   .kpi-card {
@@ -124,12 +182,13 @@
   }
 
   .kpi-card dt {
-    @apply text-sm font-medium text-muted;
+    @apply text-xs font-medium tracking-wide uppercase text-muted;
+    font-family: var(--font-mono);
   }
 
   .kpi-value {
-    @apply text-[1.9rem] leading-none tracking-tight md:text-[2.25rem];
-    font-family: var(--display-font);
+    @apply text-[1.9rem] font-semibold leading-none tracking-tight md:text-[2.25rem];
+    font-family: var(--font-display);
     font-variant-numeric: lining-nums tabular-nums;
     overflow-wrap: anywhere;
   }
@@ -139,8 +198,9 @@
   }
 
   .delta-badge {
-    @apply rounded-md px-1.5 py-0.5 font-semibold;
-    background: color-mix(in srgb, currentColor 11%, transparent);
+    @apply rounded px-1.5 py-0.5 font-semibold;
+    font-family: var(--font-mono);
+    background: color-mix(in srgb, currentColor 13%, transparent);
   }
 
   .delta-badge[data-tone="primary"] {
@@ -164,8 +224,8 @@
   }
 
   .panel-heading h2 {
-    @apply text-[1.4rem] leading-tight tracking-tight;
-    font-family: var(--display-font);
+    @apply text-xl font-semibold leading-tight tracking-tight;
+    font-family: var(--font-display);
   }
 
   .panel-heading p {
@@ -260,7 +320,8 @@
   }
 
   .data-table thead {
-    @apply bg-canvas text-muted;
+    background: var(--surface-raised);
+    @apply text-muted;
   }
 
   .data-table :is(th, td) {
@@ -268,7 +329,8 @@
   }
 
   .data-table th {
-    @apply font-medium;
+    @apply text-xs font-medium tracking-wide uppercase;
+    font-family: var(--font-mono);
   }
 
   .data-table tbody tr + tr {
@@ -281,10 +343,13 @@
 
   .error-codes {
     @apply space-y-0.5 whitespace-nowrap text-xs text-danger;
+    font-family: var(--font-mono);
   }
 
   .empty-state {
-    @apply rounded-lg border border-dashed border-line bg-canvas p-4 text-sm leading-relaxed text-muted;
+    border-radius: var(--radius-control);
+    background: var(--surface-raised);
+    @apply border border-dashed border-line p-4 text-sm leading-relaxed text-muted;
   }
 
   .empty-state p:first-child {
@@ -296,7 +361,9 @@
   }
 
   .error-banner {
-    @apply flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface p-4 text-sm text-danger;
+    border-radius: var(--radius-island);
+    box-shadow: var(--island-shadow);
+    @apply flex flex-wrap items-center justify-between gap-3 border border-line bg-surface p-4 text-sm text-danger;
   }
 
   .error-banner .control {
@@ -308,7 +375,8 @@
   }
 
   .loading-skeleton div {
-    @apply h-20 rounded-lg border border-line bg-surface;
+    border-radius: var(--radius-island);
+    @apply h-20 border border-line bg-surface;
   }
 
   .loading-skeleton div:last-child {

@@ -3,6 +3,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { type SubmitEvent, useState } from "react";
 import { ApiError, api, requireData } from "../api/client";
 import { authMe } from "../api/queries";
+import { BrandLogo } from "../components/ui/BrandLogo";
 
 export function Login() {
   const queryClient = useQueryClient();
@@ -44,9 +45,14 @@ export function Login() {
 
   return (
     <main className="grid min-h-dvh place-items-center px-6 py-12">
-      <section className="w-full max-w-sm rounded-lg border border-line bg-surface p-8">
-        <p className="brand mb-6">Plott Telemetry</p>
-        <h1 className="mb-6 text-2xl font-semibold tracking-tight">Sign in</h1>
+      <section className="island-card w-full max-w-sm p-8">
+        <BrandLogo className="mb-6" />
+        <h1
+          className="mb-6 text-2xl font-semibold tracking-tight"
+          style={{ fontFamily: "var(--font-display)" }}
+        >
+          Sign in
+        </h1>
         <form className="grid gap-3" method="post" onSubmit={signIn}>
           <label className="text-sm font-medium" htmlFor="admin-token">
             Admin API token

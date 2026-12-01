@@ -9,6 +9,7 @@ import {
 import { useEffect, useState } from "react";
 import { ApiError, api } from "../api/client";
 import { authMe } from "../api/queries";
+import { BrandLogo } from "../components/ui/BrandLogo";
 import { ErrorBanner, LoadingSkeleton } from "../components/ui/QueryStates";
 import { periods, validateDays } from "./period";
 
@@ -81,10 +82,7 @@ function DashboardShell() {
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[14rem_minmax(0,1fr)]">
       <aside className="border-b border-line bg-surface p-5 md:border-r md:border-b-0 md:p-6">
-        <p className="brand mb-4 md:mb-9">
-          <span className="brand-mark" aria-hidden="true" />
-          Plott Telemetry
-        </p>
+        <BrandLogo className="mb-4 md:mb-9" />
         <nav className="flex flex-wrap gap-1.5 md:grid" aria-label="Dashboard">
           {tabs.map(({ to, label }) => (
             <Link
