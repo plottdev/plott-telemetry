@@ -1,0 +1,36 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-54329}:5432"
+    environment:
+      POSTGRES_DB: plott_telemetry
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "plott_telemetry"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  postgres-test:
+    profiles: ["test"]
+    image: postgres:17-alpine
+    ports:
+      - "127.0.0.1:${POSTGRES_TEST_PORT:-54330}:5432"
+    environment:
+      POSTGRES_DB: plott_telemetry_test
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "plott_telemetry_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  pgdata:
