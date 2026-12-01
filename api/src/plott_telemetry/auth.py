@@ -1,9 +1,11 @@
 import hashlib
 import hmac
+from email.message import Message
 from time import time
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.security import APIKeyCookie, HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, SecretStr
 
@@ -11,6 +13,7 @@ from plott_telemetry.config import Settings
 
 SESSION_COOKIE = "plott_telemetry_session"
 SESSION_SECONDS = 7 * 24 * 60 * 60
+MAX_LOGIN_BODY_BYTES = 1_024
 
 admin_bearer = HTTPBearer(scheme_name="AdminBearer", auto_error=False)
 admin_cookie = APIKeyCookie(name=SESSION_COOKIE, scheme_name="AdminSession", auto_error=False)
@@ -73,8 +76,48 @@ async def require_admin(
     response.headers["Cache-Control"] = "no-store"
 
 
-@router.post("/session", operation_id="create_session")
-async def create_session(body: SessionLogin, request: Request, response: Response) -> Authenticated:
+@router.post(
+    "/session",
+    operation_id="create_session",
+    responses={
+        413: {"description": "Payload too large"},
+        422: {
+            "description": "Validation Error",
+            "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}
+            },
+        },
+    },
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/SessionLogin"}}
+            },
+        }
+    },
+)
+async def create_session(request: Request, response: Response) -> Authenticated:
+    payload = bytearray()
+    async for chunk in request.stream():
+        if len(payload) + len(chunk) > MAX_LOGIN_BODY_BYTES:
+            raise HTTPException(413, "Payload too large")
+        payload.extend(chunk)
+
+    media_type = Message()
+    media_type["content-type"] = request.headers.get("content-type", "")
+    subtype = media_type.get_content_subtype()
+    try:
+        if media_type.get_content_maintype() != "application" or (
+            subtype != "json" and not subtype.endswith("+json")
+        ):
+            raise ValueError("Expected a JSON login body")
+        body = SessionLogin.model_validate_json(payload)
+    except ValueError:
+        raise RequestValidationError(
+            [{"loc": ["body"], "msg": "Invalid login body", "type": "value_error"}]
+        ) from None
+
     settings: Settings = request.app.state.settings
     token = settings.admin_api_token
     if not _token_matches(body.token.get_secret_value(), token):

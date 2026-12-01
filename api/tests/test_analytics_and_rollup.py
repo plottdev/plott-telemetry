@@ -412,6 +412,8 @@ async def test_cli_exports_openapi_without_database(
         operation["operationId"] for path in paths.values() for operation in path.values()
     }
     assert len(operation_ids) == 10
+    assert paths["/healthz"]["get"]["operationId"] == "get_healthz"
+    assert paths["/v1/events"]["post"]["operationId"] == "ingest_events"
     security = [{"AdminBearer": []}, {"AdminSession": []}]
     for route, fields in stats.items():
         operation = paths[f"/v1/stats/{route}"]["get"]
@@ -428,8 +430,16 @@ async def test_cli_exports_openapi_without_database(
     auth_schema = {"$ref": "#/components/schemas/Authenticated"}
     login = paths["/v1/auth/session"]["post"]
     me = paths["/v1/auth/me"]["get"]
+    assert login["requestBody"]["required"] is True
     assert login["requestBody"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/SessionLogin"
+    }
+    login_schema = schema["components"]["schemas"]["SessionLogin"]
+    assert login_schema["required"] == ["token"]
+    assert login_schema["properties"]["token"]["type"] == "string"
+    assert {"401", "413", "422"} <= login["responses"].keys()
+    assert login["responses"]["422"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/HTTPValidationError"
     }
     assert all(
         operation["responses"]["200"]["content"]["application/json"]["schema"] == auth_schema

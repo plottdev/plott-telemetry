@@ -58,6 +58,7 @@ async def reject_envelope(
 
 @router.post(
     "/v1/events",
+    operation_id="ingest_events",
     status_code=204,
     response_class=Response,
     responses={400: {"description": "Invalid envelope"}, 413: {"description": "Payload too large"}},

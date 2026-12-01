@@ -1,4 +1,5 @@
 import secrets
+from collections.abc import AsyncIterator
 
 import pytest
 from fastapi import FastAPI
@@ -35,6 +36,44 @@ async def test_empty_token_disables_admin(
     assert (await client.post(SESSION, json={"token": ""})).status_code == 401
     assert (await client.get(ME, headers=admin_headers)).status_code == 401
     assert (await client.get(ME, headers={"Authorization": "Bearer "})).status_code == 401
+
+
+async def test_login_stops_reading_at_body_limit(client: AsyncClient) -> None:
+    body = b'{"token":"x"}'.ljust(1024)
+    headers = {"Content-Type": "application/json"}
+    assert (await client.post(SESSION, content=body, headers=headers)).status_code == 401
+
+    async def chunks() -> AsyncIterator[bytes]:
+        yield body
+        yield b"x"
+        pytest.fail("Login read past the oversized chunk")
+
+    response = await client.post(SESSION, content=chunks(), headers=headers)
+    assert response.status_code == 413
+
+
+@pytest.mark.parametrize("body", ['{"token":"TOKEN"', '{"token":{"value":"TOKEN"}}'])
+async def test_invalid_login_body_hides_token(
+    client: AsyncClient, admin_token: str, body: str
+) -> None:
+    response = await client.post(
+        SESSION,
+        content=body.replace("TOKEN", admin_token),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body"]
+    assert admin_token not in response.text
+
+
+def test_admin_token_minimum_length() -> None:
+    short_token = "x" * 31
+    with pytest.raises(ValidationError, match="at least 32 characters") as error:
+        Settings(admin_api_token=short_token)
+    assert short_token not in str(error.value)
+    assert Settings(admin_api_token="").admin_api_token == ""
+    token = "x" * 32
+    assert Settings(admin_api_token=token).admin_api_token == token
 
 
 @pytest.mark.usefixtures("telemetry_sample")

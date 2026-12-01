@@ -3,7 +3,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from time import perf_counter
-from typing import Annotated
+from typing import Annotated, Any
 
 import uvicorn
 from fastapi import Depends, FastAPI, Request, Response
@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.routing import Route
 
+from plott_telemetry.auth import SessionLogin
 from plott_telemetry.auth import router as auth_router
 from plott_telemetry.config import Settings
 from plott_telemetry.db.engine import create_engine, get_session
@@ -84,7 +85,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             )
 
-    @app.get("/healthz")
+    @app.get("/healthz", operation_id="get_healthz")
     async def healthz(
         response: Response, session: Annotated[AsyncSession, Depends(get_session)]
     ) -> dict[str, str]:
@@ -95,6 +96,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return {"status": "unavailable"}
         return {"status": "ok"}
 
+    generate_openapi = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        schema = generate_openapi()
+        # FastAPI cannot infer the request schema from the streamed login body.
+        schema["components"]["schemas"]["SessionLogin"] = SessionLogin.model_json_schema()
+        return schema
+
+    app.openapi = openapi
     return app
 
 
