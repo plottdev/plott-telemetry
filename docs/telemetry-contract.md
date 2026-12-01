@@ -1,6 +1,13 @@
 # Plott Telemetry Ingestion Contract (v1)
 
-This specification mirrors the approved contract in `plott/docs/telemetry.md` (2026-12-01).
+This specification is the server refinement of the approved client/server contract in `plott/docs/telemetry.md` (2026-12-01).
+
+Server-side refinements added beyond `plott/docs/telemetry.md`:
+- Explicit `413 Payload Too Large` status for bodies exceeding 16 KiB (`16384` bytes).
+- Strict regex bounds for `plott`, `node`, `mcpClientVersion`, and 64-char hex IDs (stored lowercase).
+- Explicit closed `os` and `arch` allowlists (normalizing unknown non-empty strings to `"other"`).
+- Upper bound on `mcp.tool.count` (`1 <= count <= 100000`).
+- Closed list of bounded `ingest_rejections` reason codes for both envelope-level and per-event rejections.
 
 ## Core Privacy Principle
 
@@ -8,25 +15,27 @@ Only anonymous usage events and counts are collected. Document content, file pat
 
 - The endpoint **never** stores or logs IP addresses, `User-Agent`, `X-Forwarded-For`, `CF-Connecting-IP`, or arbitrary request headers.
 - Every received event is timestamped on the server and **rounded down to the UTC hour** (`YYYY-MM-DDTHH:00:00Z`).
-- Retention: **12 months** for raw events; **indefinite** for aggregated rollups.
+- Retention: **12 months** (365 UTC days) for raw events; **indefinite** for aggregated daily rollups.
+- Note (`# shortcut`): v1 envelopes have no batch ID, so a client retry after a server commit and client timeout can double-insert a batch.
 
 ## Endpoint & Transport
 
 - Route: `POST /v1/events`
-- Content-Type: `application/json`
-- Maximum payload size: **16 KiB** (`16384` bytes). Larger bodies are rejected with `413` or `400` before JSON parsing.
-- Maximum events per batch: **200**. Envelopes with more than 200 events (or empty / non-list `events`) are rejected with `400`.
+- Content-Type: `application/json` (charset parameter allowed, e.g. `application/json; charset=utf-8`; other content types return `400`).
+- Maximum payload size: **16 KiB (`16384` bytes)** enforced while reading raw bytes before JSON decoding. Bodies of `16385` bytes or larger are rejected with `413`.
+- Maximum events per batch: **200** (`1 <= len(events) <= 200`). Empty lists, non-lists, or `> 200` events are rejected with `400`.
 - Responses:
   - `204 No Content` when the envelope is valid (even if individual events inside the batch were invalid and discarded).
-  - `400 Bad Request` when the JSON is malformed, `schema` is unknown (anything other than `1`), required envelope fields are invalid, or batch limits are exceeded.
+  - `413 Payload Too Large` when the raw request body exceeds `16384` bytes.
+  - `400 Bad Request` when content-type is wrong, JSON is malformed, `schema` is not `1`, required envelope/context fields are invalid, or `events` length is outside `1..200`.
 
 ## Envelope (schema v1)
 
 ```json
 {
   "schema": 1,
-  "installId": "6f1c... (64 lowercase hex chars, 32 random bytes)",
-  "sessionId": "a93e... (64 lowercase hex chars, 32 random bytes)",
+  "installId": "6f1c... (64 hex chars, 32 random bytes)",
+  "sessionId": "a93e... (64 hex chars, 32 random bytes)",
   "context": {
     "plott": "0.1.0",
     "node": "24.22",
@@ -45,27 +54,31 @@ Only anonymous usage events and counts are collected. Document content, file pat
 }
 ```
 
+### Unknown Fields Rule (Forward Compatibility)
+
+Unknown keys in the envelope, `context`, and individual event objects are **silently ignored and never stored** (never rejected). This guarantees forward compatibility under schema v1 when future clients add optional fields (e.g. memory bands).
+
 ### Envelope & Context Validation
 
-- `schema`: must equal `1`.
-- `installId`: 64-character hex string (32 random bytes).
-- `sessionId`: 64-character hex string (32 random bytes).
-- `context`:
-  - `plott`: bounded semver-like string (e.g. `0.1.0`, `0.1.0-beta.1`, max 32 chars, strict regex — never arbitrary free text).
-  - `node`: `major.minor` (e.g. `24.22`, strict regex `^\d{1,3}\.\d{1,3}$`).
-  - `os`: closed Node `process.platform` list (`darwin`, `linux`, `win32`, `freebsd`, `openbsd`, `sunos`, `aix`, `android`, `other` — unknown values normalize to `"other"` or reject; normalizing unknown context strings outside closed sets to `"other"` preserves compatibility).
-  - `arch`: closed Node `process.arch` list (`arm64`, `x64`, `ia32`, `arm`, `ppc64`, `s390x`, `riscv64`, `mips`, `mipsel`, `loong64`, `other`).
-  - `ci`: boolean.
-  - `mcpClient`: optional; when present, closed list below (unknown values normalize to `"other"` or reject — per contract, server allowlist updates before client).
-  - `mcpClientVersion`: optional; when present, `major.minor` (`^\d{1,4}\.\d{1,4}$`), otherwise omitted/ignored.
+- `schema`: strict integer equal to `1` (reject booleans like `true`).
+- `installId`: 64-character hex string (`^[0-9a-fA-F]{64}$`), normalized to lowercase.
+- `sessionId`: 64-character hex string (`^[0-9a-fA-F]{64}$`), normalized to lowercase.
+- `context`: JSON object with:
+  - `plott`: string matching `^\d{1,3}\.\d{1,3}\.\d{1,3}(?:-[0-9A-Za-z.-]{1,16})?(?:\+[0-9A-Za-z.-]{1,16})?$`; strip optional `+build` metadata if present, max 32 chars stored (non-matching string normalizes to `"other"`; non-string fails `400`).
+  - `node`: string matching `^\d{1,3}\.\d{1,3}$` (non-matching string normalizes to `"other"`; non-string fails `400`).
+  - `os`: non-empty string in `OS_NAMES`; any other non-empty string normalizes to `"other"`; non-string or empty string fails `400`.
+  - `arch`: non-empty string in `ARCH_NAMES`; any other non-empty string normalizes to `"other"`; non-string or empty string fails `400`.
+  - `ci`: strict boolean (reject strings/numbers).
+  - `mcpClient`: optional; when omitted or `null`, stored as `NULL`; when a non-empty string in `MCP_CLIENTS`, stored as-is; any other non-empty string normalizes to `"other"`; non-string fails `400`.
+  - `mcpClientVersion`: optional; when a string matching `^\d{1,4}\.\d{1,4}$`, stored as-is; otherwise omitted (`NULL`).
 
 ## Events
 
 | `type` | Fields | Notes |
 | --- | --- | --- |
 | `session.start` | `surface`: `"mcp"` \| `"cli"` | Once per process on first batch. |
-| `mcp.tool` | `tool`, `ok` (bool), `error` (required when `ok` is `false`, omitted/null when `ok` is `true`), `count` (int >= 1, bounded e.g. <= 100000) | Aggregated per `(tool, ok, error)`. |
-| `cli.command` | `command`, `ok` (bool) | Emitted on command exit. |
+| `mcp.tool` | `tool`, `ok` (strict bool), `error` (required in `ERRORS` when `ok` is `false`; must be omitted or `null` when `ok` is `true`), `count` (strict int `1 <= count <= 100000`, rejecting bools and floats) | Aggregated per `(tool, ok, error)`. |
+| `cli.command` | `command`, `ok` (strict bool) | Emitted on command exit. |
 
 ## Closed Allowlists (v1)
 
@@ -74,9 +87,20 @@ Only anonymous usage events and counts are collected. Document content, file pat
 - **`error`:** `document_not_open`, `incompatible_server`, `file_exists`, `file_missing`, `not_owned`, `unsaved_changes`, `invalid_arguments`, `batch_rejected`, `other`.
 - **`mcpClient`:** `claude-code`, `claude-desktop`, `codex`, `cursor`, `vscode`, `windsurf`, `gemini-cli`, `other`.
 - **`surface`:** `mcp`, `cli`.
+- **`os`:** `darwin`, `linux`, `win32`, `freebsd`, `openbsd`, `sunos`, `aix`, `android`, `other`.
+- **`arch`:** `arm64`, `x64`, `ia32`, `arm`, `ppc`, `ppc64`, `s390`, `s390x`, `riscv64`, `mips`, `mipsel`, `loong64`, `other`.
+
+## Rejection Reasons (Closed List)
+
+All rejections are counted in `ingest_rejections` bucketed by `(received_hour, reason)` without storing any raw rejected payload:
+
+- **Envelope-level (counted before returning `400` or `413`):**
+  `invalid_content_type`, `too_large`, `malformed_json`, `unknown_schema`, `invalid_envelope`, `too_many_events`.
+- **Per-event (discarded & counted; valid events in the same batch are still stored and `204` is returned):**
+  `not_an_object`, `unknown_type`, `invalid_surface`, `invalid_tool`, `invalid_command`, `invalid_ok`, `invalid_error`, `invalid_count`.
 
 ## Schema Evolution & Partial Validation
 
 1. New enum values are added to the server before shipping to clients.
-2. **Per-event validation:** once the envelope is valid, each item in `events` is validated independently. Invalid events are **discarded and counted** (in `ingest_rejections`, without storing raw invalid payloads), and all valid events in the same batch are persisted. The response is still `204`.
+2. **Per-event validation:** once the envelope is valid, each item in `events` is validated independently. Invalid events are discarded and counted in `ingest_rejections`, and all valid events in the same batch are persisted. The response is still `204`.
 3. Breaking field removals or semantic changes require `schema: 2`. Optional fields or new enum values keep `schema: 1`.
