@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-control-line: var(--control-line);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-danger: var(--danger);
+}
+
+:root {
+  color-scheme: light dark;
+  --canvas: light-dark(#f6f7f5, #171a19);
+  --surface: light-dark(#ffffff, #202422);
+  --ink: light-dark(#202521, #f1f3f1);
+  --muted: light-dark(#58635d, #adb8b1);
+  --line: light-dark(#dce2dd, #414b44);
+  --control-line: light-dark(#818d84, #707e74);
+  --accent: light-dark(#236449, #a5e3bf);
+  --accent-ink: light-dark(#ffffff, #13241a);
+  --danger: light-dark(#a12626, #ffaaaa);
+  @apply bg-canvas text-ink tabular-nums;
+}
+
+@layer components {
+  .brand {
+    @apply text-lg font-semibold tracking-tight;
+  }
+
+  .control,
+  .tab {
+    @apply rounded-md px-3 py-2 text-sm;
+  }
+
+  .control {
+    @apply min-h-10 border border-control-line bg-surface disabled:opacity-70;
+  }
+
+  .primary {
+    @apply border-accent bg-accent font-medium text-accent-ink;
+  }
+
+  .tab {
+    @apply font-medium text-muted no-underline;
+  }
+
+  .tab:hover,
+  .tab[aria-current="page"] {
+    @apply bg-canvas text-ink;
+  }
+
+  .tab[aria-current="page"] {
+    @apply text-accent;
+  }
+
+  :is(a, button, input, select):focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+}

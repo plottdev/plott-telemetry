@@ -1,0 +1,13 @@
+{
+  "files": {
+    "includes": ["**", "!src/api/generated.ts", "!dist"]
+  },
+  "formatter": {
+    "indentStyle": "space"
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  }
+}
