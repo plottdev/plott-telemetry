@@ -57,7 +57,7 @@ Set **Pre-deployment command** to `alembic upgrade head`. Coolify runs this hook
 
 1. In the Cloudflare zone, create a **Proxied** `A` record for `telemetry.plott.dev` pointing to the VPS IPv4 address. Add a proxied `AAAA` record only if the origin serves IPv6. Configure a hostname-matching origin certificate in Traefik. For Let's Encrypt behind the origin firewall, use Coolify's DNS-01 challenge with a Cloudflare token scoped to DNS edits for this zone. Enable **Full (strict)** in Cloudflare's **SSL/TLS** settings after the origin certificate is ready, and redirect client HTTP to HTTPS. [Coolify DNS challenge](https://coolify.io/docs/core/networking/proxy/traefik/dns-challenge), [Cloudflare Full (strict)](https://developers.cloudflare.com/ssl/origin-configuration/ssl-modes/full-strict/)
 2. Restrict inbound VPS ports `80` and `443` to the current Cloudflare IPv4 and IPv6 ranges at the provider firewall. Reject other sources on those ports and keep the API and database ports unpublished. Verify from outside the Cloudflare network that connecting directly to the VPS on either port fails, including with the correct Host header or TLS SNI. As an alternative, use Cloudflare Tunnel and close public ingress to those origin ports. [Cloudflare IP ranges](https://www.cloudflare.com/ips/), [Cloudflare origin protection](https://developers.cloudflare.com/fundamentals/security/protect-your-origin-server/)
-3. Enable **Normalize incoming URLs** and **Normalize URLs to origin** under URL normalization so the edge rules and origin see the same normalized paths. In Cloudflare's **Security → WAF → Rate limiting rules**, create the two rules below. These expressions use the Method field, which requires Business or an eligible Enterprise plan. Count by IP and use the **Block** action. Cloudflare uses the client IP at the edge for these counters. Keep request-level log exports that include client IPs or headers disabled. [Cloudflare URL normalization](https://developers.cloudflare.com/rules/normalization/settings/), [Cloudflare rate limiting availability](https://developers.cloudflare.com/waf/rate-limiting-rules/#availability)
+3. Enable **Normalize incoming URLs** and **Normalize URLs to origin** under URL normalization so the edge rules and origin see the same normalized paths. In Cloudflare's **Security → WAF → Rate limiting rules**, use the rules for your plan below. On Business or an eligible Enterprise plan, create both rules with the Method field. Count by IP and use the **Block** action on every plan. Cloudflare uses the client IP at the edge for these counters. Keep request-level log exports that include client IPs or headers disabled. [Cloudflare URL normalization](https://developers.cloudflare.com/rules/normalization/settings/)
 
    **Ingestion** with an initial threshold of 30 requests per 10 seconds and a 10-second block. Tune for normal batching and shared networks.
 
@@ -72,6 +72,16 @@ Set **Pre-deployment command** to `alembic upgrade head`. Coolify runs this hook
    (http.host eq "telemetry.plott.dev" and http.request.method eq "POST"
      and url_decode(http.request.uri.path) in {"/v1/auth/session" "/v1/auth/session/"})
    ```
+
+   **Free.** Use the single rule for ingestion. Count 30 requests per 10 seconds per IP and set a 10-second block.
+
+   ```text
+   (url_decode(http.request.uri.path) in {"/v1/events" "/v1/events/"})
+   ```
+
+   Only the API hostname serves `/v1/events` in this zone. The ingestion route returns `405` for methods other than `POST`. **Normalize URLs to origin** keeps the edge and origin paths aligned. Free has no second rule for login. Use the randomly generated admin token from step 2 for brute-force protection. Startup validation enforces a minimum of 32 characters.
+
+   **Pro.** Add `http.host eq "telemetry.plott.dev" and` before the path condition in the Free expression and keep the same ingestion settings. Use the second rule for login. Copy the Business login expression and remove the Method condition. Count 5 requests per minute per IP and set a 5-minute block. The login rule also counts CORS preflight and sign-out requests to that path. [Cloudflare rate limiting availability](https://developers.cloudflare.com/waf/rate-limiting-rules/#availability)
 
 4. Bypass caching for `telemetry.plott.dev` with a Cache Rule. Keep interactive browser challenges off the ingest and MCP endpoints so CLI and agent requests can reach the API.
 
