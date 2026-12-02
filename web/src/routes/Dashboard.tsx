@@ -145,7 +145,7 @@ function DashboardShell() {
             {pending ? "Signing out…" : "Sign out"}
           </button>
         </header>
-        <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto">
+        <main ref={mainRef} className="relative min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-7xl px-5 py-6 md:px-8 md:py-9">
             {error && (
               <p className="mb-4 text-sm text-danger" role="alert">
