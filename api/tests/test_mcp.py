@@ -1,3 +1,5 @@
+import json
+import logging
 from datetime import timedelta
 
 import pytest
@@ -35,6 +37,22 @@ async def test_mcp_rejects_invalid_content_type_without_logging_it(
     response = await client.post("/mcp", headers=admin_headers | {"Content-Type": content_type})
     assert response.status_code == 400
     assert all(content_type not in record.getMessage() for record in caplog.records)
+
+
+async def test_mcp_requests_log_their_route(
+    client: AsyncClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="plott_telemetry.request")
+    for path in ("/mcp", "/mcp/"):
+        assert (await client.post(path)).status_code == 401
+    assert (await client.post("/mcp-probe")).status_code == 404
+
+    routes = [
+        json.loads(record.getMessage())["route"]
+        for record in caplog.records
+        if record.name == "plott_telemetry.request"
+    ]
+    assert routes == ["/mcp", "/mcp", "unmatched"]
 
 
 @pytest.mark.usefixtures("telemetry_sample")

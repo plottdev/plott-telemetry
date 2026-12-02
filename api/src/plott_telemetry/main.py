@@ -75,12 +75,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status = response.status_code
             return response
         finally:
+            route = getattr(request.scope.get("route"), "path", "unmatched")
+            # Unlike FastAPI routes, Starlette's plain Route does not record itself in the scope.
+            if request.scope.get("endpoint") is mcp_transport:
+                route = "/mcp"
             logger.info(
                 json.dumps(
                     {
                         "event": "request",
                         "method": request.method if request.method in HTTP_METHODS else "OTHER",
-                        "route": getattr(request.scope.get("route"), "path", "unmatched"),
+                        "route": route,
                         "status": status,
                         "duration_ms": round((perf_counter() - started) * 1000, 2),
                     }
