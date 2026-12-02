@@ -140,3 +140,32 @@ DELETE FROM raw_events WHERE install_id = lower(:'install_id');
 ```
 
 Record completion without adding the install ID to application logs. Rollup tables contain aggregate counts without install IDs. Account for pre-deletion backups in your retention process and reapply erasures after a restoration before reopening access.
+
+## 8. Remove forged telemetry
+
+The ingestion endpoint is public, so anyone can send well-formed events that never happened. A single request can claim up to 200 events of 100,000 calls each. Rate limits bound how many requests arrive, not what each one claims.
+
+Act while the affected days are still inside the 365-day raw window. Rollups for older days cannot be rebuilt. In the Coolify PostgreSQL terminal, look for install IDs with implausible volume.
+
+```sql
+SELECT install_id, sum(count) AS calls, min(received_hour), max(received_hour)
+FROM raw_events
+WHERE received_hour >= now() - interval '7 days'
+GROUP BY install_id ORDER BY calls DESC LIMIT 10;
+```
+
+Delete the forged raw events together with every rollup row for the affected UTC days and months.
+
+```sql
+\prompt 'Forged install ID: ' install_id
+\prompt 'First affected UTC day (YYYY-MM-DD): ' first_day
+\prompt 'Last affected UTC day (YYYY-MM-DD): ' last_day
+BEGIN;
+DELETE FROM raw_events WHERE install_id = lower(:'install_id');
+DELETE FROM daily_usage_rollups WHERE day BETWEEN :'first_day' AND :'last_day';
+DELETE FROM active_rollups
+WHERE period_start BETWEEN date_trunc('month', :'first_day'::date) AND :'last_day';
+COMMIT;
+```
+
+Then run `plott-telemetry rollup` in the API terminal. It rebuilds every completed day and month that has no rollup rows from the remaining raw events. If the forged events are spread over many install IDs, delete by `received_hour` range instead. Real events in that range are lost with them.
