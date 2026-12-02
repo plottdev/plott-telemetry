@@ -393,12 +393,10 @@ async def test_cli_seed_and_rollup(
     session: AsyncSession, database_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", database_url)
-    session.add(event(-500))
-    await session.commit()
 
     seeded = json.loads(await run_cli("seed", "--days", "4", "--seed", "42"))
-    assert seeded["days_processed"] == 4  # Three seed days plus the older unrolled day.
-    assert seeded["rollup_rows_written"] > 4
+    assert seeded["days_processed"] == 3  # Today is still in progress.
+    assert seeded["rollup_rows_written"] > 3
     assert seeded["raw_rows_purged"] == 0
 
     events = await session.scalars(select(RawEvent))
@@ -407,9 +405,21 @@ async def test_cli_seed_and_rollup(
     result = await session.execute(select(func.count()).select_from(IngestRejection))
     assert result.scalar_one() > 0
 
-    empty_summary = {"days_processed": 0, "rollup_rows_written": 0, "raw_rows_purged": 0}
-    assert json.loads(await run_cli("rollup", "--no-purge")) == empty_summary
-    assert json.loads(await run_cli("rollup")) == empty_summary | {"raw_rows_purged": 1}
+    raw_events = select(func.count()).select_from(RawEvent)
+    seeded_events = await session.scalar(raw_events)
+    with pytest.raises(AssertionError, match="Seed needs an empty database"):
+        await run_cli("seed")
+    assert await session.scalar(raw_events) == seeded_events
+
+    session.add(event(-500))
+    await session.commit()
+    summary = {"days_processed": 1, "rollup_rows_written": 1, "raw_rows_purged": 0}
+    assert json.loads(await run_cli("rollup", "--no-purge")) == summary
+    assert json.loads(await run_cli("rollup")) == {
+        "days_processed": 0,
+        "rollup_rows_written": 0,
+        "raw_rows_purged": 1,
+    }
 
 
 async def test_seed_repeats_same_data_for_the_same_utc_window(session: AsyncSession) -> None:

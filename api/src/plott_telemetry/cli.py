@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from plott_telemetry.analytics.rollup import run_rollup
 from plott_telemetry.config import Settings
 from plott_telemetry.db.engine import create_engine
-from plott_telemetry.db.models import DailyUsageRollup, RawEvent
+from plott_telemetry.db.models import ActiveRollup, DailyUsageRollup, RawEvent
 from plott_telemetry.ingest.router import record_rejections
 from plott_telemetry.ingest.schema import (
     COMMANDS,
@@ -108,17 +108,12 @@ async def _run_database_command(args: argparse.Namespace) -> None:
                 now = datetime.now(UTC)
                 if not 1 <= args.days <= now.date().toordinal():
                     raise SystemExit("--days must be positive and within the calendar range")
-                start = now.date() - timedelta(days=args.days - 1)
-                # Backdated seed rows would invalidate existing completed-day aggregates.
-                rolled_day = await session.scalar(
-                    select(DailyUsageRollup.day)
-                    .where(DailyUsageRollup.day.between(start, now.date()))
-                    .limit(1)
-                )
-                if rolled_day is not None:
-                    raise SystemExit(
-                        "Seed range overlaps completed rollups. Use a fresh local database."
-                    )
+                # Synthetic rows cannot be told apart from real telemetry once mixed in.
+                for table in (RawEvent, DailyUsageRollup, ActiveRollup):
+                    if await session.scalar(select(1).select_from(table).limit(1)) is not None:
+                        raise SystemExit(
+                            "Seed needs an empty database. Use a fresh local database."
+                        )
                 await _seed(session, days=args.days, seed=args.seed, now=now)
                 summary = await run_rollup(session, now=now, purge_raw=False)
             else:
@@ -138,7 +133,7 @@ def main() -> None:
     seed = commands.add_parser(
         "seed",
         help="Generate synthetic telemetry in a local database",
-        description="Insert synthetic telemetry into a UTC window with no completed rollups.",
+        description="Insert synthetic telemetry into an empty local database.",
     )
     seed.add_argument("--days", type=int, default=45, help="UTC days including today (default: 45)")
     seed.add_argument("--seed", type=int, default=42, help="Random seed (default: 42)")
