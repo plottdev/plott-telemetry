@@ -92,3 +92,17 @@ class DailyUsageRollup(Base):
     event_count: Mapped[int] = mapped_column(BigInteger)
     unique_installs: Mapped[int]
     unique_sessions: Mapped[int]
+
+
+class ActiveRollup(Base):
+    """Distinct installs and sessions per UTC day or month.
+
+    Distinct counts in daily_usage_rollups cannot be summed across dimensions or days.
+    """
+
+    __tablename__ = "active_rollups"
+
+    period: Mapped[str] = mapped_column(String(8), primary_key=True)
+    period_start: Mapped[date] = mapped_column(Date, primary_key=True)
+    unique_installs: Mapped[int]
+    unique_sessions: Mapped[int]

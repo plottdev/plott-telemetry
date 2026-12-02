@@ -75,7 +75,10 @@ async def clean_tables(app: FastAPI) -> None:
     engine: AsyncEngine = app.state.engine
     async with engine.begin() as connection:
         await connection.execute(
-            text("TRUNCATE raw_events, ingest_rejections, daily_usage_rollups RESTART IDENTITY")
+            text(
+                "TRUNCATE raw_events, ingest_rejections, daily_usage_rollups, active_rollups"
+                " RESTART IDENTITY"
+            )
         )
 
 

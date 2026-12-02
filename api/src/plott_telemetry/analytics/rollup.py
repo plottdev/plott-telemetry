@@ -1,12 +1,12 @@
 from dataclasses import dataclass
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import ColumnElement, delete, func, literal, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from plott_telemetry.analytics import utc_day, utc_today
-from plott_telemetry.db.models import DailyUsageRollup, RawEvent
+from plott_telemetry.analytics import utc_day, utc_month, utc_today
+from plott_telemetry.db.models import ActiveRollup, DailyUsageRollup, RawEvent
 
 
 @dataclass(frozen=True)
@@ -14,6 +14,31 @@ class RollupSummary:
     days_processed: int
     rollup_rows_written: int
     raw_rows_purged: int
+
+
+async def _roll_up_actives(
+    session: AsyncSession, period: str, start: ColumnElement[date], before: date
+) -> None:
+    rolled_up = (
+        select(1).where(ActiveRollup.period == period, ActiveRollup.period_start == start).exists()
+    )
+    counts = (
+        select(
+            literal(period),
+            start,
+            func.count(RawEvent.install_id.distinct()),
+            func.count(RawEvent.session_id.distinct()),
+        )
+        .where(start < before, ~rolled_up)
+        .group_by(start)
+        # Keep conflict acquisition in the same order when jobs overlap.
+        .order_by(start)
+    )
+    await session.execute(
+        insert(ActiveRollup)
+        .from_select(["period", "period_start", "unique_installs", "unique_sessions"], counts)
+        .on_conflict_do_nothing()
+    )
 
 
 async def run_rollup(
@@ -69,6 +94,12 @@ async def run_rollup(
     )
     result = await session.execute(select(func.count(written.c.day.distinct()), func.count()))
     days_processed, rows_written = result.one()
+
+    # Only completed periods are written, so a month appears once the next one starts.
+    await _roll_up_actives(session, "day", day, today)
+    await _roll_up_actives(
+        session, "month", utc_month(RawEvent.received_hour), today.replace(day=1)
+    )
 
     rows_purged = 0
     if purge_raw:

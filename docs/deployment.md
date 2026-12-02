@@ -50,7 +50,7 @@ Set **Pre-deployment command** to `alembic upgrade head`. Coolify runs this hook
 
 ### Schedule rollups and verify origin logging
 
-1. In the API resource's **Scheduled Tasks**, add a task with frequency `0 2 * * *` and command `plott-telemetry rollup`. Set the server's task timezone to UTC. The command aggregates completed UTC days and purges raw events beyond the 365-day window. Run it manually once and review the exit status and JSON counts. [Coolify scheduled tasks](https://coolify.io/docs/core/automation/scheduled-tasks/overview)
+1. In the API resource's **Scheduled Tasks**, add a task with frequency `0 2 * * *` and command `plott-telemetry rollup`. Set the server's task timezone to UTC. The command aggregates completed UTC days and months and purges raw events beyond the 365-day window. Run it manually once and review the exit status and JSON counts. [Coolify scheduled tasks](https://coolify.io/docs/core/automation/scheduled-tasks/overview)
 2. In **Servers → your server → Proxy → Configuration**, keep Traefik access logging disabled. Verify that the proxy configuration and any attached log drain omit client IPs, forwarded IP headers, request headers and bodies, and user agents. Keep PostgreSQL statement and connection logging disabled for routine operation. The API image disables Uvicorn access logs and WebSocket handling and emits structured request summaries.
 
 ## 4. Protect the API with Cloudflare
@@ -139,4 +139,4 @@ At the `psql` prompt, enter the 64-character hexadecimal install ID when prompte
 DELETE FROM raw_events WHERE install_id = lower(:'install_id');
 ```
 
-Record completion without adding the install ID to application logs. Daily rollups contain aggregate counts without install IDs. Account for pre-deletion backups in your retention process and reapply erasures after a restoration before reopening access.
+Record completion without adding the install ID to application logs. Rollup tables contain aggregate counts without install IDs. Account for pre-deletion backups in your retention process and reapply erasures after a restoration before reopening access.

@@ -15,7 +15,7 @@ Only anonymous usage events and counts are collected. Document content, file pat
 
 - The endpoint **never** stores or logs IP addresses, `User-Agent`, `X-Forwarded-For`, `CF-Connecting-IP`, or arbitrary request headers.
 - Every received event is timestamped on the server and **rounded down to the UTC hour** (`YYYY-MM-DDTHH:00:00Z`).
-- Retention: **12 months** (365 UTC days) for raw events; **indefinite** for aggregated daily rollups.
+- Retention: **12 months** (365 UTC days) for raw events; **indefinite** for aggregated daily rollups and daily and monthly active counts.
 - Note (`# shortcut`): v1 envelopes have no batch ID, so a client retry after a server commit and client timeout can double-insert a batch.
 
 ## Endpoint & Transport

@@ -1,6 +1,6 @@
 from datetime import UTC, date, datetime
 
-from sqlalchemy import Date, cast, literal_column
+from sqlalchemy import Date, cast, func, literal_column
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql.elements import Cast
 
@@ -14,3 +14,8 @@ def utc_today(now: datetime | None) -> date:
 
 def utc_day(hour: InstrumentedAttribute[datetime]) -> Cast[date]:
     return cast(hour.op("AT TIME ZONE")(literal_column("'UTC'")), Date)
+
+
+def utc_month(hour: InstrumentedAttribute[datetime]) -> Cast[date]:
+    utc_hour = hour.op("AT TIME ZONE")(literal_column("'UTC'"))
+    return cast(func.date_trunc(literal_column("'month'"), utc_hour), Date)

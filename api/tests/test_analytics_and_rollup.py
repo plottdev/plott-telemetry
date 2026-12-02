@@ -2,7 +2,7 @@ import asyncio
 import json
 import sys
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -20,7 +20,7 @@ from plott_telemetry.analytics.queries import (
 )
 from plott_telemetry.analytics.rollup import RollupSummary, run_rollup
 from plott_telemetry.cli import _seed
-from plott_telemetry.db.models import DailyUsageRollup, IngestRejection, RawEvent
+from plott_telemetry.db.models import ActiveRollup, DailyUsageRollup, IngestRejection, RawEvent
 from plott_telemetry.stats.schemas import (
     CliCommandUsage,
     DailyIngest,
@@ -99,6 +99,49 @@ async def test_rollup_catches_up_and_is_idempotent(session: AsyncSession) -> Non
         (hour(-9).date(), "batch_design", 17, 2, 3),
         (hour(-9).date(), "get_screenshot", 4, 1, 1),
         (hour(-2).date(), "batch_design", 6, 1, 1),
+    ]
+
+
+async def test_rollup_counts_each_active_install_once_per_utc_day_and_month(
+    session: AsyncSession,
+) -> None:
+    other = {"install_id": "b" * 64, "session_id": "2" * 64}
+    new_month = {"install_id": "c" * 64, "session_id": "3" * 64}
+    session.add_all(
+        [
+            event(-9),
+            event(-9, tool="get_screenshot"),
+            event(-8),
+            event(-8, **other),
+            event(-4, **new_month),  # 00:00 UTC on April 1, still March 31 in Sao Paulo.
+            event(0),
+        ]
+    )
+    await session.commit()
+    await session.execute(text("SET TIME ZONE 'America/Sao_Paulo'"))
+    actives = select(
+        ActiveRollup.period,
+        ActiveRollup.period_start,
+        ActiveRollup.unique_installs,
+        ActiveRollup.unique_sessions,
+    ).order_by(ActiveRollup.period, ActiveRollup.period_start)
+
+    await run_rollup(session, now=NOW)
+    await run_rollup(session, now=NOW)
+    march = [
+        ("day", hour(-9).date(), 1, 1),
+        ("day", hour(-8).date(), 2, 2),
+        ("day", hour(-4).date(), 1, 1),
+        ("month", date(2026, 3, 1), 2, 2),
+    ]
+    assert (await session.execute(actives)).all() == march
+
+    await run_rollup(session, now=NOW + timedelta(days=30))
+    assert (await session.execute(actives)).all() == [
+        *march[:3],
+        ("day", TODAY, 1, 1),
+        march[3],
+        ("month", date(2026, 4, 1), 2, 2),
     ]
 
 
