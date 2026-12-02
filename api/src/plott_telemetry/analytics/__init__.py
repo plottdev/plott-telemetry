@@ -5,11 +5,15 @@ from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql.elements import Cast
 
 
-def utc_today(now: datetime | None) -> date:
+def utc_now(now: datetime | None) -> datetime:
     now = datetime.now(UTC) if now is None else now
     if now.tzinfo is None:
         now = now.replace(tzinfo=UTC)
-    return now.astimezone(UTC).date()
+    return now.astimezone(UTC)
+
+
+def utc_today(now: datetime | None) -> date:
+    return utc_now(now).date()
 
 
 def utc_day(hour: InstrumentedAttribute[datetime]) -> Cast[date]:

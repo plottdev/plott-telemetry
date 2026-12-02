@@ -221,6 +221,24 @@ async def test_analytics_empty(session: AsyncSession) -> None:
     ]
 
 
+async def test_overview_compares_the_same_elapsed_span(session: AsyncSession) -> None:
+    session.add_all(
+        [
+            event(-13, 23, count=2),
+            event(-7, count=3),
+            # NOW is 00:30, so the rest of that day has no counterpart in the current period.
+            event(-7, 1, count=100, install_id="b" * 64, session_id="2" * 64),
+            event(-6, count=7),
+            event(0),
+        ]
+    )
+    await session.commit()
+
+    overview = await query_overview(session, days=7, now=NOW)
+    assert overview.current == UsageTotals(active_installs=1, sessions=1, mcp_tool_calls=8)
+    assert overview.previous == UsageTotals(active_installs=1, sessions=1, mcp_tool_calls=5)
+
+
 @pytest.mark.parametrize("days", [0, 181])
 async def test_all_analytics_enforce_window(session: AsyncSession, days: int) -> None:
     for query in (

@@ -61,7 +61,7 @@ def build_mcp(app: FastAPI, settings: Settings) -> FastMCP[None]:
 
     @mcp.tool(annotations=read_only)
     async def get_overview(days: Days = 7) -> Overview:
-        """Summarize usage over UTC days including today and the previous equal-length period."""
+        """Summarize usage over UTC days through today and the same span one period earlier."""
         async with app.state.sessions() as session:
             return await query_overview(session, days=days)
 

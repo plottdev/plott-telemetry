@@ -2,10 +2,10 @@ from collections import Counter
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import groupby
 
-from sqlalchemy import SQLColumnExpression, String, func, literal, select, tuple_
+from sqlalchemy import SQLColumnExpression, String, func, literal, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from plott_telemetry.analytics import utc_day, utc_today
+from plott_telemetry.analytics import utc_day, utc_now, utc_today
 from plott_telemetry.db.models import IngestRejection, RawEvent
 from plott_telemetry.stats.schemas import (
     CliCommandUsage,
@@ -51,7 +51,15 @@ async def query_overview(
             RawEvent.ok,
             RawEvent.count,
         )
-        .where(RawEvent.received_hour >= start - timedelta(days=days), RawEvent.received_hour < end)
+        .where(
+            RawEvent.received_hour >= start - timedelta(days=days),
+            RawEvent.received_hour < end,
+            # Today is still in progress, so the previous period ends at the same elapsed hour.
+            or_(
+                RawEvent.received_hour >= start,
+                RawEvent.received_hour <= utc_now(now) - timedelta(days=days),
+            ),
+        )
         .subquery()
     )
     day = events.c.day
