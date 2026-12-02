@@ -2,7 +2,7 @@ from collections import Counter
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import groupby
 
-from sqlalchemy import SQLColumnExpression, String, func, literal, or_, select, tuple_
+from sqlalchemy import BigInteger, String, func, literal, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from plott_telemetry.analytics import utc_day, utc_now, utc_today
@@ -12,7 +12,6 @@ from plott_telemetry.stats.schemas import (
     DailyIngest,
     DailyUsage,
     Environment,
-    EnvironmentBucket,
     IngestHealth,
     McpToolUsage,
     Overview,
@@ -185,35 +184,45 @@ async def query_cli_commands(
     ]
 
 
-async def _environment_buckets[T: (str, bool)](
-    session: AsyncSession, column: SQLColumnExpression[T | None], start: datetime, end: datetime
-) -> list[EnvironmentBucket[T]]:
-    installs = func.count(RawEvent.install_id.distinct())
-    rows = await session.execute(
-        select(column, installs, func.sum(RawEvent.count))
-        .where(RawEvent.received_hour >= start, RawEvent.received_hour < end, column.is_not(None))
-        .group_by(column)
-        .order_by(installs.desc(), column)
-    )
-    return [
-        EnvironmentBucket(value=value, unique_installs=installs, event_count=events)
-        for value, installs, events in rows
-        if value is not None
-    ]
-
-
 async def query_environment(
     session: AsyncSession, *, days: int = 30, now: datetime | None = None
 ) -> Environment:
     start, end = _window(days, now)
-    return Environment(
-        plott_versions=await _environment_buckets(session, RawEvent.plott_version, start, end),
-        mcp_clients=await _environment_buckets(session, RawEvent.mcp_client, start, end),
-        os=await _environment_buckets(session, RawEvent.os, start, end),
-        arch=await _environment_buckets(session, RawEvent.arch, start, end),
-        node_versions=await _environment_buckets(session, RawEvent.node_version, start, end),
-        ci=await _environment_buckets(session, RawEvent.ci, start, end),
+    dimensions = {
+        "plott_versions": RawEvent.plott_version,
+        "mcp_clients": RawEvent.mcp_client,
+        "os": RawEvent.os,
+        "arch": RawEvent.arch,
+        "node_versions": RawEvent.node_version,
+        "ci": RawEvent.ci,
+    }
+    # One row per install and environment is small enough to regroup six ways after a single scan.
+    per_install = (
+        select(
+            *(column.label(name) for name, column in dimensions.items()),
+            RawEvent.install_id,
+            func.sum(RawEvent.count).label("events"),
+        )
+        .where(RawEvent.received_hour >= start, RawEvent.received_hour < end)
+        .group_by(*dimensions.values(), RawEvent.install_id)
+        .subquery()
     )
+    columns = [per_install.c[name] for name in dimensions]
+    installs = func.count(per_install.c.install_id.distinct())
+    rows = await session.execute(
+        select(*columns, installs, func.sum(per_install.c.events).cast(BigInteger))
+        .group_by(func.grouping_sets(*(tuple_(column) for column in columns)))
+        .order_by(installs.desc(), *columns)
+    )
+    buckets: dict[str, list[dict[str, object]]] = {name: [] for name in dimensions}
+    for *values, unique_installs, event_count in rows:
+        # Each grouping set fills one column. Events without an MCP client fill none.
+        for name, value in zip(dimensions, values, strict=True):
+            if value is not None:
+                buckets[name].append(
+                    {"value": value, "unique_installs": unique_installs, "event_count": event_count}
+                )
+    return Environment.model_validate(buckets)
 
 
 async def query_ingest_health(
