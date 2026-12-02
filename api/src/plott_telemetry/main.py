@@ -30,6 +30,8 @@ HTTP_METHODS = frozenset(
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings if settings is not None else Settings()
+    # Request logs must not depend on the MCP SDK configuring the root logger.
+    logging.basicConfig(level=settings.log_level, format="%(message)s")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -111,5 +113,4 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 app = create_app()
 
 if __name__ == "__main__":
-    logging.basicConfig(level=app.state.settings.log_level, format="%(message)s")
     uvicorn.run(app, port=app.state.settings.port, access_log=False, ws="none")
