@@ -4,9 +4,10 @@ import {
   Navigate,
   Outlet,
   useNavigate,
+  useRouterState,
   useSearch,
 } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../api/client";
 import { authMe } from "../api/queries";
 import { BrandLogo } from "../components/ui/BrandLogo";
@@ -59,8 +60,19 @@ function DashboardShell() {
   const { days } = useSearch({ from: "__root__" });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const mainRef = useRef<HTMLElement>(null);
+  const { pathname, hash } = useRouterState({
+    select: (state) => ({
+      pathname: state.location.pathname,
+      hash: state.location.hash,
+    }),
+  });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (pathname && !hash && mainRef.current) mainRef.current.scrollTop = 0;
+  }, [pathname, hash]);
 
   async function signOut() {
     setPending(true);
@@ -80,8 +92,8 @@ function DashboardShell() {
   }
 
   return (
-    <div className="min-h-dvh md:grid md:grid-cols-[14rem_minmax(0,1fr)]">
-      <aside className="border-b border-line bg-surface p-5 md:border-r md:border-b-0 md:p-6">
+    <div className="flex h-dvh flex-col overflow-hidden md:grid md:grid-cols-[14rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
+      <aside className="shrink-0 border-b border-line bg-surface p-5 md:overflow-y-auto md:border-r md:border-b-0 md:p-6">
         <BrandLogo className="mb-4 md:mb-9" />
         <nav className="flex flex-wrap gap-1.5 md:grid" aria-label="Dashboard">
           {tabs.map(({ to, label }) => (
@@ -98,8 +110,8 @@ function DashboardShell() {
         </nav>
       </aside>
 
-      <div className="min-w-0">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-5 py-3 md:px-8">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-5 py-3 md:px-8">
           <div className="flex items-center gap-3">
             <label className="text-sm text-muted" htmlFor="period">
               Period
@@ -133,13 +145,15 @@ function DashboardShell() {
             {pending ? "Signing out…" : "Sign out"}
           </button>
         </header>
-        <main className="mx-auto max-w-7xl px-5 py-6 md:px-8 md:py-9">
-          {error && (
-            <p className="mb-4 text-sm text-danger" role="alert">
-              {error}
-            </p>
-          )}
-          <Outlet />
+        <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-7xl px-5 py-6 md:px-8 md:py-9">
+            {error && (
+              <p className="mb-4 text-sm text-danger" role="alert">
+                {error}
+              </p>
+            )}
+            <Outlet />
+          </div>
         </main>
       </div>
     </div>
