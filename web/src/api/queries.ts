@@ -15,6 +15,8 @@ export function createAppQueryClient() {
   const client = new QueryClient({
     defaultOptions: {
       queries: {
+        // Stats queries scan raw events, so a window refocus should not rerun them.
+        staleTime: 60_000,
         retry: (count, error) =>
           count < 2 && !(error instanceof ApiError && error.status === 401),
       },

@@ -26,8 +26,9 @@ class RawEvent(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     received_hour: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     schema_version: Mapped[int] = mapped_column(SmallInteger)
-    install_id: Mapped[str] = mapped_column(String(64))
-    session_id: Mapped[str] = mapped_column(String(64))
+    # Bytewise collation keeps distinct counts over hex IDs fast.
+    install_id: Mapped[str] = mapped_column(String(64, collation="C"))
+    session_id: Mapped[str] = mapped_column(String(64, collation="C"))
     event_type: Mapped[str] = mapped_column(String(32))
     surface: Mapped[str | None] = mapped_column(String(16))
     tool: Mapped[str | None] = mapped_column(String(64))
