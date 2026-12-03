@@ -99,6 +99,7 @@ auth = {"Authorization": f"Bearer {token}"}
 expected = {
     "active_installs": 1,
     "sessions": 1,
+    "active_sessions": 1,
     "mcp_tool_calls": 7,
     "mcp_error_calls": 2,
     "mcp_error_rate": 2 / 7,
@@ -143,6 +144,7 @@ async def check_mcp():
             "get_overview",
             "get_mcp_tool_health",
             "get_cli_usage",
+            "get_sessions",
             "get_adoption_breakdown",
             "get_ingest_health",
         }

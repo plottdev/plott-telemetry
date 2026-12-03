@@ -55,7 +55,7 @@ Refresh the dashboard to see the CLI run. Use the same endpoint override in the 
 
 ## Connect an MCP client
 
-The deployed Streamable HTTP endpoint is `https://telemetry.plott.dev/mcp`. For clients running on the same machine as Docker, use `http://localhost:8000/mcp` and your local token. The server offers `get_overview`, `get_mcp_tool_health`, `get_cli_usage`, `get_adoption_breakdown`, and `get_ingest_health`.
+The deployed Streamable HTTP endpoint is `https://telemetry.plott.dev/mcp`. For clients running on the same machine as Docker, use `http://localhost:8000/mcp` and your local token. The server offers `get_overview`, `get_mcp_tool_health`, `get_cli_usage`, `get_sessions`, `get_adoption_breakdown`, and `get_ingest_health`.
 
 ### Claude Code
 

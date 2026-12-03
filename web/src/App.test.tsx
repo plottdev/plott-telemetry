@@ -32,6 +32,7 @@ type StatsResponses = {
 const zero: Schema["UsageTotals"] = {
   active_installs: 0,
   sessions: 0,
+  active_sessions: 0,
   cli_commands: 0,
   mcp_tool_calls: 0,
   mcp_error_calls: 0,
@@ -55,6 +56,7 @@ const emptyStats: StatsResponses = {
         day,
         active_installs: 0,
         sessions: 0,
+        active_sessions: 0,
         cli_commands: 0,
         mcp_calls: 0,
         mcp_errors: 0,
@@ -63,11 +65,14 @@ const emptyStats: StatsResponses = {
   },
   "/v1/stats/tools": [],
   "/v1/stats/commands": [],
+  "/v1/stats/sessions": [],
   "/v1/stats/environment": emptyEnvironment,
   "/v1/stats/ingest-health": {
     accepted_events: 0,
     rejected_events: 0,
     rejection_rate: 0,
+    late_batches: 0,
+    sessions_with_missing_batches: 0,
     daily: [{ day, accepted: 0, rejected: 0 }],
     reasons: [],
   },
@@ -79,6 +84,7 @@ const populatedStats: StatsResponses = {
     current: {
       active_installs: 12,
       sessions: 16,
+      active_sessions: 11,
       cli_commands: 4,
       mcp_tool_calls: 20,
       mcp_error_calls: 2,
@@ -87,6 +93,7 @@ const populatedStats: StatsResponses = {
     previous: {
       active_installs: 9,
       sessions: 15,
+      active_sessions: 13,
       cli_commands: 2,
       mcp_tool_calls: 10,
       mcp_error_calls: 2,
@@ -97,6 +104,7 @@ const populatedStats: StatsResponses = {
         day,
         active_installs: 12,
         sessions: 16,
+        active_sessions: 11,
         cli_commands: 4,
         mcp_calls: 20,
         mcp_errors: 2,
@@ -130,6 +138,25 @@ const populatedStats: StatsResponses = {
       success_rate: 0.75,
     },
   ],
+  "/v1/stats/sessions": [
+    {
+      mcp_client: "codex",
+      connected_sessions: 13,
+      active_sessions: 9,
+      ended_sessions: 7,
+      end_reasons: [
+        { reason: "stdin", sessions: 5 },
+        { reason: "sigterm", sessions: 2 },
+      ],
+    },
+    {
+      mcp_client: null,
+      connected_sessions: 3,
+      active_sessions: 2,
+      ended_sessions: 0,
+      end_reasons: [],
+    },
+  ],
   "/v1/stats/environment": {
     plott_versions: [{ value: "0.2.1", ...bucket }],
     mcp_clients: [{ value: "codex", ...bucket }],
@@ -145,6 +172,8 @@ const populatedStats: StatsResponses = {
     accepted_events: 18,
     rejected_events: 2,
     rejection_rate: 0.1,
+    late_batches: 3,
+    sessions_with_missing_batches: 1,
     daily: [{ day, accepted: 18, rejected: 2 }],
     reasons: [
       { reason: "too_large", count: 1 },

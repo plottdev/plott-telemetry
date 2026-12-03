@@ -15,11 +15,13 @@ from plott_telemetry.analytics.queries import (
     query_ingest_health,
     query_mcp_tools,
     query_overview,
+    query_sessions,
 )
 from plott_telemetry.auth import admin_bearer, bearer_is_admin, unauthorized
 from plott_telemetry.config import Settings
 from plott_telemetry.stats.schemas import (
     CliCommandUsage,
+    ClientSessions,
     Environment,
     IngestHealth,
     McpToolUsage,
@@ -78,6 +80,12 @@ def build_mcp(app: FastAPI, settings: Settings) -> FastMCP[None]:
             return await query_cli_commands(session, days=days)
 
     @mcp.tool(annotations=read_only)
+    async def get_sessions(days: Days = 7) -> list[ClientSessions]:
+        """Return connected, active, and ended sessions and their end reasons by MCP client."""
+        async with app.state.sessions() as session:
+            return await query_sessions(session, days=days)
+
+    @mcp.tool(annotations=read_only)
     async def get_adoption_breakdown(days: Days = 30) -> Environment:
         """Break down installs and event counts by version, platform, MCP client, and CI use."""
         async with app.state.sessions() as session:
@@ -85,7 +93,7 @@ def build_mcp(app: FastAPI, settings: Settings) -> FastMCP[None]:
 
     @mcp.tool(annotations=read_only)
     async def get_ingest_health(days: Days = 7) -> IngestHealth:
-        """Report accepted events and rejection counts by reason and UTC day."""
+        """Report accepted events, rejections by reason and UTC day, and late or missing batches."""
         async with app.state.sessions() as session:
             return await query_ingest_health(session, days=days)
 

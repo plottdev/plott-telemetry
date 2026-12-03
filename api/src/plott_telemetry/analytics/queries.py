@@ -6,11 +6,13 @@ from sqlalchemy import BigInteger, String, func, literal, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from plott_telemetry.analytics import utc_day, utc_now, utc_today
-from plott_telemetry.db.models import IngestRejection, RawEvent
+from plott_telemetry.db.models import IngestBatch, IngestRejection, RawEvent
 from plott_telemetry.stats.schemas import (
     CliCommandUsage,
+    ClientSessions,
     DailyIngest,
     DailyUsage,
+    EndReasonCount,
     Environment,
     IngestHealth,
     McpToolUsage,
@@ -19,6 +21,9 @@ from plott_telemetry.stats.schemas import (
     ToolError,
     UsageTotals,
 )
+
+# A session that only connected sends session.start and nothing else.
+ACTIVE_EVENTS = ("mcp.tool", "cli.command")
 
 
 def _window(days: int, now: datetime | None) -> tuple[datetime, datetime]:
@@ -70,6 +75,9 @@ async def query_overview(
             day,
             func.count(events.c.install_id.distinct()),
             func.count(events.c.session_id.distinct()),
+            func.count(events.c.session_id.distinct()).filter(
+                events.c.event_type.in_(ACTIVE_EVENTS)
+            ),
             func.coalesce(func.sum(events.c.count).filter(mcp), 0),
             func.coalesce(func.sum(events.c.count).filter(mcp, events.c.ok.is_(False)), 0),
             func.coalesce(func.sum(events.c.count).filter(events.c.event_type == "cli.command"), 0),
@@ -77,11 +85,12 @@ async def query_overview(
     )
     totals = {True: UsageTotals(), False: UsageTotals()}
     daily: dict[date, DailyUsage] = {}
-    for is_current, bucket, installs, sessions, mcp_calls, errors, commands in rows:
+    for is_current, bucket, installs, sessions, active, mcp_calls, errors, commands in rows:
         if bucket is None:
             totals[is_current] = UsageTotals(
                 active_installs=installs,
                 sessions=sessions,
+                active_sessions=active,
                 mcp_tool_calls=mcp_calls,
                 mcp_error_calls=errors,
                 mcp_error_rate=_rate(errors, mcp_calls),
@@ -92,6 +101,7 @@ async def query_overview(
                 day=bucket,
                 active_installs=installs,
                 sessions=sessions,
+                active_sessions=active,
                 mcp_calls=mcp_calls,
                 mcp_errors=errors,
                 cli_commands=commands,
@@ -184,6 +194,56 @@ async def query_cli_commands(
     ]
 
 
+async def query_sessions(
+    session: AsyncSession, *, days: int = 30, now: datetime | None = None
+) -> list[ClientSessions]:
+    start, end = _window(days, now)
+    per_session = (
+        select(
+            RawEvent.mcp_client,
+            func.bool_or(RawEvent.event_type.in_(ACTIVE_EVENTS)).label("active"),
+            # A process ends once. If it ever reports twice, the session still counts once.
+            func.min(RawEvent.error_code)
+            .filter(RawEvent.event_type == "session.end")
+            .label("end_reason"),
+        )
+        .where(RawEvent.received_hour >= start, RawEvent.received_hour < end)
+        .group_by(RawEvent.mcp_client, RawEvent.session_id)
+        .subquery()
+    )
+    sessions = func.count()
+    rows = await session.execute(
+        select(
+            per_session.c.mcp_client,
+            per_session.c.end_reason,
+            sessions,
+            func.count().filter(per_session.c.active),
+        )
+        .group_by(per_session.c.mcp_client, per_session.c.end_reason)
+        .order_by(sessions.desc(), per_session.c.end_reason)
+    )
+    clients: dict[str | None, ClientSessions] = {}
+    for mcp_client, end_reason, connected, active in rows:
+        client = clients.setdefault(
+            mcp_client,
+            ClientSessions(
+                mcp_client=mcp_client,
+                connected_sessions=0,
+                active_sessions=0,
+                ended_sessions=0,
+                end_reasons=[],
+            ),
+        )
+        client.connected_sessions += connected
+        client.active_sessions += active
+        if end_reason is not None:
+            client.ended_sessions += connected
+            client.end_reasons.append(EndReasonCount(reason=end_reason, sessions=connected))
+    return sorted(
+        clients.values(), key=lambda client: (-client.connected_sessions, client.mcp_client or "")
+    )
+
+
 async def query_environment(
     session: AsyncSession, *, days: int = 30, now: datetime | None = None
 ) -> Environment:
@@ -253,12 +313,35 @@ async def query_ingest_health(
             rejected_by_day[day] += count
             reasons[reason] += count
 
+    # shortcut: compares only batches received in the window, so a session that began before it
+    # can look incomplete. Scan the whole session if that noise starts to matter.
+    per_session = (
+        select(
+            func.count().filter(IngestBatch.age_hours >= 1).label("late"),
+            (func.count(IngestBatch.seq.distinct()) < func.max(IngestBatch.seq) + 1).label(
+                "missing"
+            ),
+        )
+        .where(IngestBatch.received_hour >= start, IngestBatch.received_hour < end)
+        .group_by(IngestBatch.session_id)
+        .subquery()
+    )
+    batches = await session.execute(
+        select(
+            func.coalesce(func.sum(per_session.c.late), 0).cast(BigInteger),
+            func.count().filter(per_session.c.missing),
+        )
+    )
+    late_batches, sessions_with_missing_batches = batches.one()
+
     accepted_total = accepted_by_day.total()
     rejected_total = rejected_by_day.total()
     return IngestHealth(
         accepted_events=accepted_total,
         rejected_events=rejected_total,
         rejection_rate=_rate(rejected_total, accepted_total + rejected_total),
+        late_batches=late_batches,
+        sessions_with_missing_batches=sessions_with_missing_batches,
         reasons=[
             RejectionCount(reason=reason, count=count)
             for reason, count in sorted(reasons.items(), key=lambda item: (-item[1], item[0]))

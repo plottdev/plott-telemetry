@@ -141,6 +141,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/stats/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Sessions */
+        get: operations["get_stats_sessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/stats/tools": {
         parameters: {
             query?: never;
@@ -183,6 +200,19 @@ export interface components {
             /** Total Runs */
             total_runs: number;
         };
+        /** ClientSessions */
+        ClientSessions: {
+            /** Active Sessions */
+            active_sessions: number;
+            /** Connected Sessions */
+            connected_sessions: number;
+            /** End Reasons */
+            end_reasons: components["schemas"]["EndReasonCount"][];
+            /** Ended Sessions */
+            ended_sessions: number;
+            /** Mcp Client */
+            mcp_client: string | null;
+        };
         /** DailyIngest */
         DailyIngest: {
             /** Accepted */
@@ -202,6 +232,11 @@ export interface components {
              * @default 0
              */
             active_installs: number;
+            /**
+             * Active Sessions
+             * @default 0
+             */
+            active_sessions: number;
             /**
              * Cli Commands
              * @default 0
@@ -226,6 +261,13 @@ export interface components {
              * Sessions
              * @default 0
              */
+            sessions: number;
+        };
+        /** EndReasonCount */
+        EndReasonCount: {
+            /** Reason */
+            reason: string;
+            /** Sessions */
             sessions: number;
         };
         /** Environment */
@@ -272,12 +314,16 @@ export interface components {
             accepted_events: number;
             /** Daily */
             daily: components["schemas"]["DailyIngest"][];
+            /** Late Batches */
+            late_batches: number;
             /** Reasons */
             reasons: components["schemas"]["RejectionCount"][];
             /** Rejected Events */
             rejected_events: number;
             /** Rejection Rate */
             rejection_rate: number;
+            /** Sessions With Missing Batches */
+            sessions_with_missing_batches: number;
         };
         /** McpToolUsage */
         McpToolUsage: {
@@ -330,6 +376,11 @@ export interface components {
              * @default 0
              */
             active_installs: number;
+            /**
+             * Active Sessions
+             * @default 0
+             */
+            active_sessions: number;
             /**
              * Cli Commands
              * @default 0
@@ -663,6 +714,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Overview"];
+                };
+            };
+            /** @description Admin authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stats_sessions: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientSessions"][];
                 };
             };
             /** @description Admin authentication required */

@@ -17,6 +17,7 @@ from plott_telemetry.analytics.queries import (
     query_ingest_health,
     query_mcp_tools,
     query_overview,
+    query_sessions,
 )
 from plott_telemetry.analytics.rollup import RollupSummary, run_rollup
 from plott_telemetry.cli import _seed
@@ -29,8 +30,10 @@ from plott_telemetry.db.models import (
 )
 from plott_telemetry.stats.schemas import (
     CliCommandUsage,
+    ClientSessions,
     DailyIngest,
     DailyUsage,
+    EndReasonCount,
     EnvironmentBucket,
     McpToolUsage,
     RejectionCount,
@@ -229,6 +232,7 @@ async def test_analytics_empty(session: AsyncSession) -> None:
 
     assert await query_mcp_tools(session, days=1, now=NOW) == []
     assert await query_cli_commands(session, days=1, now=NOW) == []
+    assert await query_sessions(session, days=1, now=NOW) == []
     assert all(
         value == []
         for value in (await query_environment(session, days=1, now=NOW)).model_dump().values()
@@ -236,6 +240,7 @@ async def test_analytics_empty(session: AsyncSession) -> None:
 
     health = await query_ingest_health(session, days=2, now=NOW)
     assert health.accepted_events == health.rejected_events == health.rejection_rate == 0
+    assert health.late_batches == health.sessions_with_missing_batches == 0
     assert health.reasons == []
     assert health.daily == [
         DailyIngest(day=hour(-1).date(), accepted=0, rejected=0),
@@ -257,8 +262,99 @@ async def test_overview_compares_the_same_elapsed_span(session: AsyncSession) ->
     await session.commit()
 
     overview = await query_overview(session, days=7, now=NOW)
-    assert overview.current == UsageTotals(active_installs=1, sessions=1, mcp_tool_calls=8)
-    assert overview.previous == UsageTotals(active_installs=1, sessions=1, mcp_tool_calls=5)
+    assert overview.current == UsageTotals(
+        active_installs=1, sessions=1, active_sessions=1, mcp_tool_calls=8
+    )
+    assert overview.previous == UsageTotals(
+        active_installs=1, sessions=1, active_sessions=1, mcp_tool_calls=5
+    )
+
+
+async def test_sessions_by_client_separate_connected_active_and_ended(
+    session: AsyncSession,
+) -> None:
+    start = {"event_type": "session.start", "tool": None, "surface": "mcp", "ok": None}
+
+    def end(reason: str) -> dict[str, object]:
+        return {"event_type": "session.end", "tool": None, "ok": None, "error_code": reason}
+
+    cli = {"mcp_client": None, "session_id": "5" * 64}
+    session.add_all(
+        [
+            event(-2, **end("error")),
+            event(-1, **start, mcp_client="claude-code", session_id="4" * 64),
+            event(0, **start),
+            event(0),
+            event(0, **end("stdin")),
+            event(0, **start, session_id="2" * 64),
+            event(0, **end("sigterm"), session_id="2" * 64),
+            event(0, session_id="3" * 64),
+            event(0, ok=False, error_code="document_not_open", session_id="6" * 64),
+            event(0, **end("stdin"), session_id="6" * 64),
+            event(0, event_type="cli.command", tool=None, command="export", **cli),
+            event(0, **end("other"), **cli),
+        ]
+    )
+    await session.commit()
+
+    assert await query_sessions(session, days=2, now=NOW) == [
+        ClientSessions(
+            mcp_client="codex",
+            connected_sessions=4,
+            active_sessions=3,
+            ended_sessions=3,
+            end_reasons=[
+                EndReasonCount(reason="stdin", sessions=2),
+                EndReasonCount(reason="sigterm", sessions=1),
+            ],
+        ),
+        ClientSessions(
+            mcp_client=None,
+            connected_sessions=1,
+            active_sessions=1,
+            ended_sessions=1,
+            end_reasons=[EndReasonCount(reason="other", sessions=1)],
+        ),
+        ClientSessions(
+            mcp_client="claude-code",
+            connected_sessions=1,
+            active_sessions=0,
+            ended_sessions=0,
+            end_reasons=[],
+        ),
+    ]
+
+    overview = await query_overview(session, days=2, now=NOW)
+    assert (overview.current.sessions, overview.current.active_sessions) == (6, 4)
+    assert [(day.sessions, day.active_sessions) for day in overview.daily] == [(1, 0), (5, 4)]
+    assert (overview.previous.sessions, overview.previous.active_sessions) == (1, 0)
+
+    # An end reason shares the error_code column and must not read as a tool error.
+    (tool,) = await query_mcp_tools(session, days=2, now=NOW)
+    assert tool.errors == [ToolError(error_code="document_not_open", count=1)]
+
+
+async def test_ingest_health_counts_late_batches_and_sessions_with_gaps(
+    session: AsyncSession,
+) -> None:
+    gap = {"session_id": "2" * 64}
+    session.add_all(
+        [
+            batch("0", -2, seq=0, age_hours=9, session_id="5" * 64),
+            batch("1", -1, seq=0, age_hours=0),
+            batch("2", -1, seq=1, age_hours=1),
+            batch("3", 0, seq=2),
+            batch("4", 0, seq=0, age_hours=0, **gap),
+            batch("5", 0, seq=2, age_hours=30, **gap),
+            batch("6", 0, session_id="3" * 64),
+            batch("7", 0, seq=1, session_id="4" * 64),
+        ]
+    )
+    await session.commit()
+
+    health = await query_ingest_health(session, days=2, now=NOW)
+    assert health.late_batches == 2
+    assert health.sessions_with_missing_batches == 2
 
 
 @pytest.mark.parametrize("days", [0, 181])
@@ -267,6 +363,7 @@ async def test_all_analytics_enforce_window(session: AsyncSession, days: int) ->
         query_overview,
         query_mcp_tools,
         query_cli_commands,
+        query_sessions,
         query_environment,
         query_ingest_health,
     ):
@@ -333,27 +430,37 @@ async def test_analytics_and_rollups_use_utc_days(session: AsyncSession) -> None
     assert overview.current == UsageTotals(
         active_installs=3,
         sessions=4,
+        active_sessions=4,
         mcp_tool_calls=17,
         mcp_error_calls=4,
         mcp_error_rate=4 / 17,
         cli_commands=3,
     )
     assert overview.previous == UsageTotals(
-        active_installs=1, sessions=1, mcp_tool_calls=19, cli_commands=1
+        active_installs=1, sessions=1, active_sessions=1, mcp_tool_calls=19, cli_commands=1
     )
     assert overview.daily == [
-        DailyUsage(day=hour(-3).date(), active_installs=1, sessions=1, mcp_calls=9),
+        DailyUsage(
+            day=hour(-3).date(), active_installs=1, sessions=1, active_sessions=1, mcp_calls=9
+        ),
         DailyUsage(day=hour(-2).date()),
         DailyUsage(
             day=hour(-1).date(),
             active_installs=2,
             sessions=2,
+            active_sessions=2,
             mcp_calls=3,
             mcp_errors=3,
             cli_commands=1,
         ),
         DailyUsage(
-            day=TODAY, active_installs=3, sessions=3, mcp_calls=5, mcp_errors=1, cli_commands=2
+            day=TODAY,
+            active_installs=3,
+            sessions=3,
+            active_sessions=3,
+            mcp_calls=5,
+            mcp_errors=1,
+            cli_commands=2,
         ),
     ]
 
@@ -491,6 +598,7 @@ async def test_cli_exports_openapi_without_database(
         "overview": {"$ref": "#/components/schemas/Overview"},
         "tools": {"type": "array", "items": {"$ref": "#/components/schemas/McpToolUsage"}},
         "commands": {"type": "array", "items": {"$ref": "#/components/schemas/CliCommandUsage"}},
+        "sessions": {"type": "array", "items": {"$ref": "#/components/schemas/ClientSessions"}},
         "environment": {"$ref": "#/components/schemas/Environment"},
         "ingest-health": {"$ref": "#/components/schemas/IngestHealth"},
     }
@@ -504,7 +612,7 @@ async def test_cli_exports_openapi_without_database(
     operation_ids = {
         operation["operationId"] for path in paths.values() for operation in path.values()
     }
-    assert len(operation_ids) == 10
+    assert len(operation_ids) == 11
     assert paths["/healthz"]["get"]["operationId"] == "get_healthz"
     assert paths["/v1/events"]["post"]["operationId"] == "ingest_events"
     security = [{"AdminBearer": []}, {"AdminSession": []}]

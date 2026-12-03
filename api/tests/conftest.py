@@ -97,6 +97,9 @@ async def telemetry_sample(client: AsyncClient) -> None:
             "schema": 1,
             "installId": "a" * 64,
             "sessionId": "b" * 64,
+            "batchId": "c" * 64,
+            "seq": 1,
+            "ageHours": 3,
             "context": {
                 "plott": "1.0.0",
                 "node": "24.22",
@@ -111,6 +114,7 @@ async def telemetry_sample(client: AsyncClient) -> None:
                 tool | {"ok": False, "count": 2, "error": "document_not_open"},
                 {"type": "cli.command", "command": "export", "ok": True},
                 tool | {"tool": "unlisted", "ok": True, "count": 1},
+                {"type": "session.end", "reason": "stdin"},
             ],
         },
     )

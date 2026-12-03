@@ -9,11 +9,13 @@ from plott_telemetry.analytics.queries import (
     query_ingest_health,
     query_mcp_tools,
     query_overview,
+    query_sessions,
 )
 from plott_telemetry.auth import require_admin
 from plott_telemetry.db.engine import get_session
 from plott_telemetry.stats.schemas import (
     CliCommandUsage,
+    ClientSessions,
     Environment,
     IngestHealth,
     McpToolUsage,
@@ -44,6 +46,11 @@ async def get_tools(session: Session, days: Days = 30) -> list[McpToolUsage]:
 @router.get("/commands", operation_id="get_stats_commands")
 async def get_commands(session: Session, days: Days = 30) -> list[CliCommandUsage]:
     return await query_cli_commands(session, days=days)
+
+
+@router.get("/sessions", operation_id="get_stats_sessions")
+async def get_sessions(session: Session, days: Days = 30) -> list[ClientSessions]:
+    return await query_sessions(session, days=days)
 
 
 @router.get("/environment", operation_id="get_stats_environment")

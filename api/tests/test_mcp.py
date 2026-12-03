@@ -63,6 +63,7 @@ async def test_official_mcp_client_on_sequential_apps(
         "get_overview": 7,
         "get_mcp_tool_health": 7,
         "get_cli_usage": 7,
+        "get_sessions": 7,
         "get_adoption_breakdown": 30,
         "get_ingest_health": 7,
     }
@@ -104,10 +105,14 @@ async def test_official_mcp_client_on_sequential_apps(
             assert (tool["tool"], tool["ok_calls"], tool["error_calls"]) == ("batch_design", 5, 2)
             assert results["get_cli_usage"]["result"][0]["success_rate"] == 1.0
             assert results["get_adoption_breakdown"]["mcp_clients"] == [
-                {"value": "codex", "unique_installs": 1, "event_count": 9}
+                {"value": "codex", "unique_installs": 1, "event_count": 10}
             ]
+            (sessions,) = results["get_sessions"]["result"]
+            assert sessions["mcp_client"] == "codex"
+            assert sessions["end_reasons"] == [{"reason": "stdin", "sessions": 1}]
             health = results["get_ingest_health"]
-            assert (health["accepted_events"], health["rejected_events"]) == (4, 1)
+            assert (health["accepted_events"], health["rejected_events"]) == (5, 1)
+            assert (health["late_batches"], health["sessions_with_missing_batches"]) == (1, 1)
             assert health["reasons"] == [{"reason": "invalid_tool", "count": 1}]
 
             for days in (0, 181, True):

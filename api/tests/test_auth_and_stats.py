@@ -10,7 +10,7 @@ from plott_telemetry.auth import SESSION_COOKIE, SESSION_SECONDS
 from plott_telemetry.config import Settings
 from plott_telemetry.main import create_app
 
-STATS = ("overview", "tools", "commands", "environment", "ingest-health")
+STATS = ("overview", "tools", "commands", "sessions", "environment", "ingest-health")
 SESSION = "/v1/auth/session"
 ME = "/v1/auth/me"
 
@@ -89,6 +89,7 @@ async def test_bearer_stats(client: AsyncClient, admin_headers: dict[str, str]) 
     assert results["overview"]["current"] == {
         "active_installs": 1,
         "sessions": 1,
+        "active_sessions": 1,
         "mcp_tool_calls": 7,
         "mcp_error_calls": 2,
         "mcp_error_rate": 2 / 7,
@@ -109,21 +110,31 @@ async def test_bearer_stats(client: AsyncClient, admin_headers: dict[str, str]) 
     assert results["commands"] == [
         {"command": "export", "total_runs": 1, "ok_runs": 1, "error_runs": 0, "success_rate": 1.0}
     ]
+    assert results["sessions"] == [
+        {
+            "mcp_client": "codex",
+            "connected_sessions": 1,
+            "active_sessions": 1,
+            "ended_sessions": 1,
+            "end_reasons": [{"reason": "stdin", "sessions": 1}],
+        }
+    ]
     assert results["environment"] == {
         key: [{"value": value, "unique_installs": 1, "event_count": count}]
         for key, value, count in (
-            ("plott_versions", "1.0.0", 9),
-            ("mcp_clients", "codex", 9),
-            ("os", "darwin", 9),
-            ("arch", "arm64", 9),
-            ("node_versions", "24.22", 9),
-            ("ci", False, 9),
+            ("plott_versions", "1.0.0", 10),
+            ("mcp_clients", "codex", 10),
+            ("os", "darwin", 10),
+            ("arch", "arm64", 10),
+            ("node_versions", "24.22", 10),
+            ("ci", False, 10),
         )
     }
     health = results["ingest-health"]
-    assert health["accepted_events"] == 4
+    assert health["accepted_events"] == 5
     assert health["rejected_events"] == 1
-    assert health["rejection_rate"] == 1 / 5
+    assert health["rejection_rate"] == 1 / 6
+    assert (health["late_batches"], health["sessions_with_missing_batches"]) == (1, 1)
     assert health["reasons"] == [{"reason": "invalid_tool", "count": 1}]
 
 
