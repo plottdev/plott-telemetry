@@ -49,10 +49,14 @@ MCP_CLIENTS = frozenset(
         "vscode",
         "windsurf",
         "gemini-cli",
+        "opencode",
+        "antigravity",
+        "openbot",
         "other",
     }
 )
 SURFACES = frozenset({"mcp", "cli"})
+END_REASONS = frozenset({"stdin", "sigint", "sigterm", "sighup", "parent_gone", "error", "other"})
 OS_NAMES = frozenset(
     {"darwin", "linux", "win32", "freebsd", "openbsd", "sunos", "aix", "android", "other"}
 )
@@ -90,6 +94,7 @@ RejectionReason = Literal[
     "invalid_ok",
     "invalid_error",
     "invalid_count",
+    "invalid_reason",
 ]
 REJECTION_REASONS = frozenset(get_args(RejectionReason))
 
@@ -123,7 +128,7 @@ class Delivery(TypedDict):
 
 @dataclass(frozen=True)
 class Event:
-    event_type: Literal["session.start", "mcp.tool", "cli.command"]
+    event_type: Literal["session.start", "mcp.tool", "cli.command", "session.end"]
     surface: str | None = None
     tool: str | None = None
     command: str | None = None
@@ -243,5 +248,10 @@ def validate_event(event: object) -> Event | RejectionReason:
             if not isinstance(ok, bool):
                 return "invalid_ok"
             return Event("cli.command", command=command, ok=ok)
+        case "session.end":
+            reason = event.get("reason")
+            if not isinstance(reason, str) or reason not in END_REASONS:
+                return "invalid_reason"
+            return Event("session.end", error_code=reason)
         case _:
             return "unknown_type"

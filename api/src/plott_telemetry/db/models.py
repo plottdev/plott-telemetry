@@ -34,6 +34,7 @@ class RawEvent(Base):
     tool: Mapped[str | None] = mapped_column(String(64))
     command: Mapped[str | None] = mapped_column(String(64))
     ok: Mapped[bool | None]
+    # Holds the tool error for mcp.tool and the end reason for session.end.
     error_code: Mapped[str | None] = mapped_column(String(64))
     count: Mapped[int] = mapped_column(server_default=text("1"))
     plott_version: Mapped[str] = mapped_column(String(32))

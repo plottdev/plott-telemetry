@@ -90,14 +90,16 @@ The server records every accepted `batchId` with its `sessionId`, `seq`, `ageHou
 | `session.start` | `surface`: `"mcp"` \| `"cli"` | Once per process on first batch. |
 | `mcp.tool` | `tool`, `ok` (strict bool), `error` (required in `ERRORS` when `ok` is `false`; must be omitted or `null` when `ok` is `true`), `count` (strict int `1 <= count <= 100000`, rejecting bools and floats) | Aggregated per `(tool, ok, error)`. |
 | `cli.command` | `command`, `ok` (strict bool) | Emitted on command exit. |
+| `session.end` | `reason` (required in `END_REASONS`) | Once per process, when it knows why it is ending. |
 
 ## Closed Allowlists (v1)
 
 - **`tool`:** `batch_design`, `batch_get`, `check_document`, `close_document`, `create_document`, `export_document`, `get_editor_state`, `get_layout`, `get_screenshot`, `get_selection`, `get_variables`, `import_document`, `list_components`, `list_fonts`, `open_document`, `read_guide`, `save_document`, `other`.
 - **`command`:** `mcp`, `open`, `new`, `import`, `boards`, `export`, `check`, `telemetry`, `other`.
 - **`error`:** `document_not_open`, `incompatible_server`, `file_exists`, `file_missing`, `not_owned`, `unsaved_changes`, `invalid_arguments`, `batch_rejected`, `other`.
-- **`mcpClient`:** `claude-code`, `claude-desktop`, `codex`, `cursor`, `vscode`, `windsurf`, `gemini-cli`, `other`.
+- **`mcpClient`:** `claude-code`, `claude-desktop`, `codex`, `cursor`, `vscode`, `windsurf`, `gemini-cli`, `opencode`, `antigravity`, `openbot`, `other`.
 - **`surface`:** `mcp`, `cli`.
+- **`reason`:** `stdin`, `sigint`, `sigterm`, `sighup`, `parent_gone`, `error`, `other`.
 - **`os`:** `darwin`, `linux`, `win32`, `freebsd`, `openbsd`, `sunos`, `aix`, `android`, `other`.
 - **`arch`:** `arm64`, `x64`, `ia32`, `arm`, `ppc`, `ppc64`, `s390`, `s390x`, `riscv64`, `mips`, `mipsel`, `loong64`, `other`.
 
@@ -110,7 +112,7 @@ All rejections are counted in `ingest_rejections` bucketed by `(received_hour, r
 - **Envelope-level (counted once per re-sent batch; nothing is stored and `204` is returned):**
   `duplicate_batch`.
 - **Per-event (discarded & counted; valid events in the same batch are still stored and `204` is returned):**
-  `not_an_object`, `unknown_type`, `invalid_surface`, `invalid_tool`, `invalid_command`, `invalid_ok`, `invalid_error`, `invalid_count`.
+  `not_an_object`, `unknown_type`, `invalid_surface`, `invalid_tool`, `invalid_command`, `invalid_ok`, `invalid_error`, `invalid_count`, `invalid_reason`.
 
 ## Schema Evolution & Partial Validation
 

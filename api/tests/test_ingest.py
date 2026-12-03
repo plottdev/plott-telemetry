@@ -270,6 +270,10 @@ async def test_delivery_fields(
         ({**MCP_TOOL, "ok": False, "error": "unlisted"}, "invalid_error"),
         ({**MCP_TOOL, "ok": False, "error": []}, "invalid_error"),
         ({**MCP_TOOL, "ok": True, "error": "other"}, "invalid_error"),
+        ({"type": "session.end"}, "invalid_reason"),
+        ({"type": "session.end", "reason": "unlisted"}, "invalid_reason"),
+        ({"type": "session.end", "reason": None}, "invalid_reason"),
+        ({"type": "session.end", "reason": ["stdin"]}, "invalid_reason"),
     ],
 )
 async def test_all_invalid_batch(
@@ -279,6 +283,32 @@ async def test_all_invalid_batch(
     assert response.status_code == 204
     assert response.content == b""
     await assert_rejection(app, reason)
+
+
+async def test_session_end_stores_its_reason(client: AsyncClient, app: FastAPI) -> None:
+    reasons = ["stdin", "sigint", "sigterm", "sighup", "parent_gone", "error", "other"]
+    events = [{"type": "session.end", "reason": reason} for reason in reasons]
+    assert (await client.post(EVENTS_PATH, json=envelope(*events))).status_code == 204
+    rows = await raw_events(app)
+    assert [(row["event_type"], row["error_code"]) for row in rows] == [
+        ("session.end", reason) for reason in reasons
+    ]
+    assert all(
+        (row["surface"], row["tool"], row["command"], row["ok"], row["count"])
+        == (None, None, None, None, 1)
+        for row in rows
+    )
+    assert await rejection_counts(app) == {}
+
+
+@pytest.mark.parametrize("mcp_client", ["opencode", "antigravity", "openbot"])
+async def test_new_mcp_clients_are_stored_by_name(
+    client: AsyncClient, app: FastAPI, mcp_client: str
+) -> None:
+    payload = envelope(context={**CONTEXT, "mcpClient": mcp_client})
+    assert (await client.post(EVENTS_PATH, json=payload)).status_code == 204
+    (row,) = await raw_events(app)
+    assert row["mcp_client"] == mcp_client
 
 
 @pytest.mark.parametrize(
