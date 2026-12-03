@@ -16,6 +16,8 @@ if [ -f "api/pyproject.toml" ]; then
 
   if [ -f "docker-compose.yml" ] && grep -q "postgres-test:" docker-compose.yml; then
     echo "==> [api] ensuring postgres-test container is healthy (TCP)"
+    # A leftover test database keeps the network alive, so a plain `docker compose down` fails.
+    trap 'docker compose --profile test rm -sf postgres-test >/dev/null 2>&1' EXIT
     docker compose --profile test up -d postgres-test >/dev/null
     for _ in $(seq 1 30); do
       if docker compose --profile test exec -T postgres-test pg_isready -h 127.0.0.1 -U postgres -d plott_telemetry_test >/dev/null 2>&1; then
