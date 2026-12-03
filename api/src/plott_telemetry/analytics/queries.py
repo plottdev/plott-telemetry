@@ -306,9 +306,13 @@ async def query_ingest_health(
     accepted_by_day: Counter[date] = Counter()
     rejected_by_day: Counter[date] = Counter()
     reasons: Counter[str] = Counter()
+    duplicate_batches = 0
     for day, reason, count in await session.execute(accepted.union_all(rejected)):
         if reason is None:
             accepted_by_day[day] = count
+        elif reason == "duplicate_batch":
+            # A re-send means the first delivery worked. As a rejection it would hide real ones.
+            duplicate_batches += count
         else:
             rejected_by_day[day] += count
             reasons[reason] += count
@@ -340,6 +344,7 @@ async def query_ingest_health(
         accepted_events=accepted_total,
         rejected_events=rejected_total,
         rejection_rate=_rate(rejected_total, accepted_total + rejected_total),
+        duplicate_batches=duplicate_batches,
         late_batches=late_batches,
         sessions_with_missing_batches=sessions_with_missing_batches,
         reasons=[

@@ -71,6 +71,7 @@ const emptyStats: StatsResponses = {
     accepted_events: 0,
     rejected_events: 0,
     rejection_rate: 0,
+    duplicate_batches: 0,
     late_batches: 0,
     sessions_with_missing_batches: 0,
     daily: [{ day, accepted: 0, rejected: 0 }],
@@ -172,6 +173,7 @@ const populatedStats: StatsResponses = {
     accepted_events: 18,
     rejected_events: 2,
     rejection_rate: 0.1,
+    duplicate_batches: 7,
     late_batches: 3,
     sessions_with_missing_batches: 1,
     daily: [{ day, accepted: 18, rejected: 2 }],
@@ -431,6 +433,9 @@ describe("analytics views", () => {
       "2",
     );
     expect(screen.getByText("10%")).toBeVisible();
+    expect(
+      screen.getByText("Duplicate Batches").parentElement,
+    ).toHaveTextContent("7");
     expect(screen.getByText("Late Batches").parentElement).toHaveTextContent(
       "3",
     );

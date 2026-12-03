@@ -314,6 +314,8 @@ export interface components {
             accepted_events: number;
             /** Daily */
             daily: components["schemas"]["DailyIngest"][];
+            /** Duplicate Batches */
+            duplicate_batches: number;
             /** Late Batches */
             late_batches: number;
             /** Reasons */

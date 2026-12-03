@@ -81,7 +81,7 @@ Unknown keys in the envelope, `context`, and individual event objects are **sile
 
 Clients deliver each batch at least once and may deliver it hours late. Events are still bucketed by the UTC hour in which the server receives them, never by a client clock.
 
-The server records every accepted `batchId` with its `sessionId`, `seq`, `ageHours`, and received hour, in the same transaction as the events of the batch. A batch whose events are all invalid is recorded too. When a `batchId` arrives again, the server stores no events and no per-event rejections, counts one `duplicate_batch`, and answers `204` so the client stops re-sending. Batch records expire with the raw events, after which a re-sent `batchId` would be stored again.
+The server records every accepted `batchId` with its `sessionId`, `seq`, `ageHours`, and received hour, in the same transaction as the events of the batch. A batch whose events are all invalid is recorded too. When a `batchId` arrives again, the server stores no events and no per-event rejections, counts one `duplicate_batch`, and answers `204` so the client stops re-sending. A re-send means the first delivery worked, so the stats report these as `duplicate_batches`, apart from the rejections and outside the rejection rate. Batch records expire with the raw events, after which a re-sent `batchId` would be stored again.
 
 ## Events
 
@@ -109,7 +109,7 @@ All rejections are counted in `ingest_rejections` bucketed by `(received_hour, r
 
 - **Envelope-level (counted before returning `400` or `413`):**
   `invalid_content_type`, `too_large`, `malformed_json`, `unknown_schema`, `invalid_envelope`, `too_many_events`.
-- **Envelope-level (counted once per re-sent batch; nothing is stored and `204` is returned):**
+- **Not a rejection, counted in the same table (once per re-sent batch; nothing is stored and `204` is returned):**
   `duplicate_batch`.
 - **Per-event (discarded & counted; valid events in the same batch are still stored and `204` is returned):**
   `not_an_object`, `unknown_type`, `invalid_surface`, `invalid_tool`, `invalid_command`, `invalid_ok`, `invalid_error`, `invalid_count`, `invalid_reason`.

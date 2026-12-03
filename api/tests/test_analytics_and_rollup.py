@@ -241,6 +241,7 @@ async def test_analytics_empty(session: AsyncSession) -> None:
     health = await query_ingest_health(session, days=2, now=NOW)
     assert health.accepted_events == health.rejected_events == health.rejection_rate == 0
     assert health.late_batches == health.sessions_with_missing_batches == 0
+    assert health.duplicate_batches == 0
     assert health.reasons == []
     assert health.daily == [
         DailyIngest(day=hour(-1).date(), accepted=0, rejected=0),
@@ -355,6 +356,27 @@ async def test_ingest_health_counts_late_batches_and_sessions_with_gaps(
     health = await query_ingest_health(session, days=2, now=NOW)
     assert health.late_batches == 2
     assert health.sessions_with_missing_batches == 2
+
+
+async def test_ingest_health_keeps_re_sent_batches_out_of_the_rejections(
+    session: AsyncSession,
+) -> None:
+    session.add_all(
+        [
+            event(0),
+            IngestRejection(received_hour=hour(-1), reason="duplicate_batch", count=4),
+            IngestRejection(received_hour=hour(0), reason="duplicate_batch", count=1),
+            IngestRejection(received_hour=hour(0), reason="too_large", count=1),
+            IngestRejection(received_hour=hour(-9), reason="duplicate_batch", count=100),
+        ]
+    )
+    await session.commit()
+
+    health = await query_ingest_health(session, days=2, now=NOW)
+    assert health.duplicate_batches == 5
+    assert (health.accepted_events, health.rejected_events, health.rejection_rate) == (1, 1, 0.5)
+    assert health.reasons == [RejectionCount(reason="too_large", count=1)]
+    assert [day.rejected for day in health.daily] == [0, 1]
 
 
 @pytest.mark.parametrize("days", [0, 181])

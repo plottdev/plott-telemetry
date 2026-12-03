@@ -98,6 +98,7 @@ class IngestHealth(BaseModel):
     accepted_events: int
     rejected_events: int
     rejection_rate: float
+    duplicate_batches: int
     late_batches: int
     sessions_with_missing_batches: int
     reasons: list[RejectionCount]
