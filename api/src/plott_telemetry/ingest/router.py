@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from plott_telemetry.db.engine import get_session
-from plott_telemetry.db.models import IngestRejection, RawEvent
+from plott_telemetry.db.models import IngestBatch, IngestRejection, RawEvent
 from plott_telemetry.ingest.schema import RejectionReason, validate_envelope, validate_event
 
 router = APIRouter()
@@ -21,7 +21,7 @@ MAX_BODY_BYTES = 16_384
 
 def parse_int(value: str) -> int:
     # Larger integers are outside every accepted range, even if they occur in ignored fields.
-    return int(value) if len(value) <= 7 else 100_001
+    return int(value) if len(value) <= 7 else 1_000_001
 
 
 def reject_non_json_constant(_: str) -> Never:
@@ -85,7 +85,7 @@ async def ingest_events(
     if isinstance(envelope, str):
         return await reject_envelope(session, received_hour, envelope)
 
-    fields, events = envelope
+    fields, delivery, events = envelope
     rows = []
     rejections: Counter[RejectionReason] = Counter()
     for event in events:
@@ -96,8 +96,18 @@ async def ingest_events(
             rows.append({"received_hour": received_hour, **fields, **asdict(result)})
 
     async with session.begin():
+        if delivery is not None:
+            # A concurrent re-send waits here for the first delivery to commit.
+            stored = await session.scalar(
+                pg_insert(IngestBatch)
+                .values(received_hour=received_hour, session_id=fields["session_id"], **delivery)
+                .on_conflict_do_nothing()
+                .returning(IngestBatch.batch_id)
+            )
+            if stored is None:
+                await record_rejections(session, received_hour, {"duplicate_batch": 1})
+                return Response(status_code=204)
         if rows:
-            # shortcut: v1 has no batch ID, so client retries after commit can double-insert
             await session.execute(insert(RawEvent), rows, execution_options={"render_nulls": True})
         await record_rejections(session, received_hour, rejections)
     return Response(status_code=204)

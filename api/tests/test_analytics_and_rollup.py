@@ -20,7 +20,13 @@ from plott_telemetry.analytics.queries import (
 )
 from plott_telemetry.analytics.rollup import RollupSummary, run_rollup
 from plott_telemetry.cli import _seed
-from plott_telemetry.db.models import ActiveRollup, DailyUsageRollup, IngestRejection, RawEvent
+from plott_telemetry.db.models import (
+    ActiveRollup,
+    DailyUsageRollup,
+    IngestBatch,
+    IngestRejection,
+    RawEvent,
+)
 from plott_telemetry.stats.schemas import (
     CliCommandUsage,
     DailyIngest,
@@ -64,6 +70,19 @@ def event(offset: int, utc_hour: int = 0, /, **fields: object) -> RawEvent:
                 "arch": "arm64",
                 "ci": False,
                 "mcp_client": "codex",
+            }
+            | fields
+        )
+    )
+
+
+def batch(batch_id: str, offset: int, utc_hour: int = 0, /, **fields: object) -> IngestBatch:
+    return IngestBatch(
+        **(
+            {
+                "batch_id": batch_id * 64,
+                "session_id": "1" * 64,
+                "received_hour": hour(offset, utc_hour),
             }
             | fields
         )
@@ -152,12 +171,15 @@ async def test_rollup_retains_365_utc_days_and_preserves_history(session: AsyncS
             event(-366, 23, count=6),
             event(-365, count=3),
             event(0),
+            batch("a", -366, 23),
+            batch("b", -365),
         ]
     )
     await session.commit()
 
     async with session.begin():
         assert await run_rollup(session, now=NOW) == RollupSummary(3, 3, 2)
+        assert list(await session.scalars(select(IngestBatch.batch_id))) == ["b" * 64]
         assert list(
             await session.scalars(select(RawEvent.received_hour).order_by(RawEvent.received_hour))
         ) == [hour(-365), hour(0)]

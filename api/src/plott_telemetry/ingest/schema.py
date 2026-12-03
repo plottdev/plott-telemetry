@@ -81,6 +81,7 @@ RejectionReason = Literal[
     "unknown_schema",
     "invalid_envelope",
     "too_many_events",
+    "duplicate_batch",
     "not_an_object",
     "unknown_type",
     "invalid_surface",
@@ -114,6 +115,12 @@ class BatchFields(TypedDict):
     mcp_client_version: str | None
 
 
+class Delivery(TypedDict):
+    batch_id: str
+    seq: int | None
+    age_hours: int | None
+
+
 @dataclass(frozen=True)
 class Event:
     event_type: Literal["session.start", "mcp.tool", "cli.command"]
@@ -125,7 +132,13 @@ class Event:
     count: int = 1
 
 
-def validate_envelope(payload: object) -> tuple[BatchFields, list[object]] | RejectionReason:
+def _int_in_range(value: object, maximum: int) -> int | None:
+    return value if type(value) is int and 0 <= value <= maximum else None
+
+
+def validate_envelope(
+    payload: object,
+) -> tuple[BatchFields, Delivery | None, list[object]] | RejectionReason:
     if not isinstance(payload, dict):
         return "invalid_envelope"
     schema = payload.get("schema")
@@ -138,6 +151,16 @@ def validate_envelope(payload: object) -> tuple[BatchFields, list[object]] | Rej
         return "invalid_envelope"
     if not isinstance(session_id, str) or not HEX_ID.fullmatch(session_id):
         return "invalid_envelope"
+    delivery = None
+    if "batchId" in payload:
+        batch_id = payload["batchId"]
+        if not isinstance(batch_id, str) or not HEX_ID.fullmatch(batch_id):
+            return "invalid_envelope"
+        delivery = Delivery(
+            batch_id=batch_id.lower(),
+            seq=_int_in_range(payload.get("seq"), 1_000_000),
+            age_hours=_int_in_range(payload.get("ageHours"), 168),
+        )
 
     context = payload.get("context")
     if not isinstance(context, dict):
@@ -182,7 +205,7 @@ def validate_envelope(payload: object) -> tuple[BatchFields, list[object]] | Rej
             else None
         ),
     )
-    return fields, events
+    return fields, delivery, events
 
 
 def validate_event(event: object) -> Event | RejectionReason:

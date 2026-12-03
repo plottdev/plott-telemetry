@@ -16,7 +16,7 @@ The Python 3.13 API uses uv, Pydantic, async SQLAlchemy with psycopg, Alembic mi
 
 ## Privacy and access
 
-The receiver accepts a bounded, allowlisted v1 envelope. It discards unknown fields, counts invalid events without keeping their payloads, and rounds accepted timestamps down to the UTC hour. It never stores or logs client IPs, user agents, forwarded IPs, or arbitrary request headers. Raw events expire after 365 UTC days. Daily rollups and daily and monthly active counts contain aggregates only and are retained indefinitely. See the [telemetry contract](docs/telemetry-contract.md).
+The receiver accepts a bounded, allowlisted v1 envelope. It discards unknown fields, counts invalid events without keeping their payloads, and rounds accepted timestamps down to the UTC hour. It never stores or logs client IPs, user agents, forwarded IPs, or arbitrary request headers. Raw events and batch records expire after 365 UTC days. Daily rollups and daily and monthly active counts contain aggregates only and are retained indefinitely. See the [telemetry contract](docs/telemetry-contract.md).
 
 The public routes accept telemetry and report health. Stats require an admin Bearer token or signed HttpOnly session cookie. MCP requires a Bearer token. An empty admin token disables admin access.
 

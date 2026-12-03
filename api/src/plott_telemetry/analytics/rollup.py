@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from plott_telemetry.analytics import utc_day, utc_month, utc_today
-from plott_telemetry.db.models import ActiveRollup, DailyUsageRollup, RawEvent
+from plott_telemetry.db.models import ActiveRollup, DailyUsageRollup, IngestBatch, RawEvent
 
 
 @dataclass(frozen=True)
@@ -104,6 +104,7 @@ async def run_rollup(
     rows_purged = 0
     if purge_raw:
         cutoff = datetime.combine(today - timedelta(days=365), time.min, UTC)
+        await session.execute(delete(IngestBatch).where(IngestBatch.received_hour < cutoff))
         deleted = (
             delete(RawEvent)
             .where(RawEvent.received_hour < cutoff)

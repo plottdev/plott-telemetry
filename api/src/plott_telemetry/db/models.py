@@ -45,6 +45,18 @@ class RawEvent(Base):
     mcp_client_version: Mapped[str | None] = mapped_column(String(16))
 
 
+class IngestBatch(Base):
+    """One row per delivered batch, so a client re-send stores nothing twice."""
+
+    __tablename__ = "ingest_batches"
+
+    batch_id: Mapped[str] = mapped_column(String(64, collation="C"), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(64, collation="C"))
+    seq: Mapped[int | None]
+    age_hours: Mapped[int | None] = mapped_column(SmallInteger)
+    received_hour: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class IngestRejection(Base):
     __tablename__ = "ingest_rejections"
 

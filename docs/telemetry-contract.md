@@ -15,8 +15,7 @@ Only anonymous usage events and counts are collected. Document content, file pat
 
 - The endpoint **never** stores or logs IP addresses, `User-Agent`, `X-Forwarded-For`, `CF-Connecting-IP`, or arbitrary request headers.
 - Every received event is timestamped on the server and **rounded down to the UTC hour** (`YYYY-MM-DDTHH:00:00Z`).
-- Retention: **12 months** (365 UTC days) for raw events; **indefinite** for aggregated daily rollups and daily and monthly active counts.
-- Note (`# shortcut`): v1 envelopes have no batch ID, so a client retry after a server commit and client timeout can double-insert a batch.
+- Retention: **12 months** (365 UTC days) for raw events and batch records; **indefinite** for aggregated daily rollups and daily and monthly active counts.
 
 ## Endpoint & Transport
 
@@ -25,7 +24,7 @@ Only anonymous usage events and counts are collected. Document content, file pat
 - Maximum payload size: **16 KiB (`16384` bytes)** enforced while reading raw bytes before JSON decoding. Bodies of `16385` bytes or larger are rejected with `413`.
 - Maximum events per batch: **200** (`1 <= len(events) <= 200`). Empty lists, non-lists, or `> 200` events are rejected with `400`.
 - Responses:
-  - `204 No Content` when the envelope is valid (even if individual events inside the batch were invalid and discarded).
+  - `204 No Content` when the envelope is valid (even if individual events inside the batch were invalid and discarded, or the batch was already stored).
   - `413 Payload Too Large` when the raw request body exceeds `16384` bytes.
   - `400 Bad Request` when content-type is wrong, JSON is malformed, `schema` is not `1`, required envelope/context fields are invalid, or `events` length is outside `1..200`.
 
@@ -36,6 +35,9 @@ Only anonymous usage events and counts are collected. Document content, file pat
   "schema": 1,
   "installId": "6f1c... (64 hex chars, 32 random bytes)",
   "sessionId": "a93e... (64 hex chars, 32 random bytes)",
+  "batchId": "c41b... (64 hex chars, 32 random bytes)",
+  "seq": 0,
+  "ageHours": 0,
   "context": {
     "plott": "0.1.0",
     "node": "24.22",
@@ -63,6 +65,9 @@ Unknown keys in the envelope, `context`, and individual event objects are **sile
 - `schema`: strict integer equal to `1` (reject booleans like `true`).
 - `installId`: 64-character hex string (`^[0-9a-fA-F]{64}$`), normalized to lowercase.
 - `sessionId`: 64-character hex string (`^[0-9a-fA-F]{64}$`), normalized to lowercase.
+- `batchId`: optional; 64-character hex string (`^[0-9a-fA-F]{64}$`), normalized to lowercase. When the key is present with any other value, including `null`, the envelope fails `400` with `invalid_envelope`. When omitted, the batch is stored without deduplication.
+- `seq`: optional; strict integer `0 <= seq <= 1000000` (rejecting bools and floats) giving the position of the batch within its session. Any other value is treated as omitted. Stored only when `batchId` is present.
+- `ageHours`: optional; strict integer `0 <= ageHours <= 168` (rejecting bools and floats) giving how long the batch waited on the client before this delivery. Any other value is treated as omitted. Stored only when `batchId` is present.
 - `context`: JSON object with:
   - `plott`: string matching `^\d{1,3}\.\d{1,3}\.\d{1,3}(?:-[0-9A-Za-z.-]{1,16})?(?:\+[0-9A-Za-z.-]{1,16})?$`; strip optional `+build` metadata if present, max 32 chars stored (non-matching string normalizes to `"other"`; non-string fails `400`).
   - `node`: string matching `^\d{1,3}\.\d{1,3}$` (non-matching string normalizes to `"other"`; non-string fails `400`).
@@ -71,6 +76,12 @@ Unknown keys in the envelope, `context`, and individual event objects are **sile
   - `ci`: strict boolean (reject strings/numbers).
   - `mcpClient`: optional; when omitted or `null`, stored as `NULL`; when a non-empty string in `MCP_CLIENTS`, stored as-is; any other non-empty string normalizes to `"other"`; non-string fails `400`.
   - `mcpClientVersion`: optional; when a string matching `^\d{1,4}\.\d{1,4}$`, stored as-is; otherwise omitted (`NULL`).
+
+### Delivery & Deduplication
+
+Clients deliver each batch at least once and may deliver it hours late. Events are still bucketed by the UTC hour in which the server receives them, never by a client clock.
+
+The server records every accepted `batchId` with its `sessionId`, `seq`, `ageHours`, and received hour, in the same transaction as the events of the batch. A batch whose events are all invalid is recorded too. When a `batchId` arrives again, the server stores no events and no per-event rejections, counts one `duplicate_batch`, and answers `204` so the client stops re-sending. Batch records expire with the raw events, after which a re-sent `batchId` would be stored again.
 
 ## Events
 
@@ -96,6 +107,8 @@ All rejections are counted in `ingest_rejections` bucketed by `(received_hour, r
 
 - **Envelope-level (counted before returning `400` or `413`):**
   `invalid_content_type`, `too_large`, `malformed_json`, `unknown_schema`, `invalid_envelope`, `too_many_events`.
+- **Envelope-level (counted once per re-sent batch; nothing is stored and `204` is returned):**
+  `duplicate_batch`.
 - **Per-event (discarded & counted; valid events in the same batch are still stored and `204` is returned):**
   `not_an_object`, `unknown_type`, `invalid_surface`, `invalid_tool`, `invalid_command`, `invalid_ok`, `invalid_error`, `invalid_count`.
 

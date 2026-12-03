@@ -11,7 +11,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from plott_telemetry.db.models import IngestRejection, RawEvent
+from plott_telemetry.db.models import IngestBatch, IngestRejection, RawEvent
 
 EVENTS_PATH = "/v1/events"
 CONTEXT = {
@@ -26,6 +26,7 @@ CONTEXT = {
 SESSION_START = {"type": "session.start", "surface": "mcp"}
 MCP_TOOL = {"type": "mcp.tool", "tool": "batch_design", "ok": True, "count": 12}
 CLI_COMMAND = {"type": "cli.command", "command": "export", "ok": True}
+BATCH_ID = "C3" * 32
 
 
 def envelope(*events: object, **overrides: object) -> dict[str, object]:
@@ -46,6 +47,21 @@ async def raw_events(app: FastAPI) -> list[dict[str, object]]:
         return [dict(row) for row in result.mappings()]
 
 
+async def ingest_batches(app: FastAPI) -> list[tuple[object, ...]]:
+    engine: AsyncEngine = app.state.engine
+    async with engine.connect() as connection:
+        result = await connection.execute(
+            select(
+                IngestBatch.batch_id,
+                IngestBatch.session_id,
+                IngestBatch.seq,
+                IngestBatch.age_hours,
+                IngestBatch.received_hour,
+            )
+        )
+        return [tuple(row) for row in result]
+
+
 async def rejection_counts(app: FastAPI) -> dict[tuple[datetime, str], int]:
     engine: AsyncEngine = app.state.engine
     async with engine.connect() as connection:
@@ -60,6 +76,7 @@ async def assert_rejection(app: FastAPI, reason: str) -> None:
     assert len(counts) == 1
     assert [(key[1], count) for key, count in counts.items()] == [(reason, 1)]
     assert await raw_events(app) == []
+    assert await ingest_batches(app) == []
 
 
 async def test_ingest_full_batch(client: AsyncClient, app: FastAPI) -> None:
@@ -153,6 +170,78 @@ async def test_partial_batch_updates_hourly_counts(client: AsyncClient, app: Fas
         row["event_type"] == "session.start" and row["received_hour"] == hour for row in rows
     )
     assert await rejection_counts(app) == {(hour, "invalid_tool"): 6, (hour, "invalid_surface"): 3}
+
+
+async def test_resent_batch_is_stored_once(client: AsyncClient, app: FastAPI) -> None:
+    batch = envelope(
+        SESSION_START, {**MCP_TOOL, "tool": "unlisted"}, batchId=BATCH_ID, seq=3, ageHours=2
+    )
+    assert (await client.post(EVENTS_PATH, json=batch)).status_code == 204
+    rows = await raw_events(app)
+    assert [row["event_type"] for row in rows] == ["session.start"]
+    hour = rows[0]["received_hour"]
+
+    resent = await asyncio.gather(
+        client.post(EVENTS_PATH, json=batch),
+        client.post(EVENTS_PATH, json=batch | {"batchId": BATCH_ID.lower()}),
+    )
+    assert all(response.status_code == 204 and not response.content for response in resent)
+    assert await raw_events(app) == rows
+    assert await ingest_batches(app) == [(BATCH_ID.lower(), "b2" * 32, 3, 2, hour)]
+    assert await rejection_counts(app) == {
+        (hour, "invalid_tool"): 1,
+        (hour, "duplicate_batch"): 2,
+    }
+
+
+async def test_all_invalid_batch_is_still_recorded(client: AsyncClient, app: FastAPI) -> None:
+    batch = envelope({"type": "unlisted"}, batchId=BATCH_ID)
+    for _ in range(2):
+        assert (await client.post(EVENTS_PATH, json=batch)).status_code == 204
+    assert await raw_events(app) == []
+    assert [row[:4] for row in await ingest_batches(app)] == [
+        (BATCH_ID.lower(), "b2" * 32, None, None)
+    ]
+    counts = await rejection_counts(app)
+    assert sorted((reason, count) for (_, reason), count in counts.items()) == [
+        ("duplicate_batch", 1),
+        ("unknown_type", 1),
+    ]
+
+
+async def test_batch_without_id_is_not_deduplicated(client: AsyncClient, app: FastAPI) -> None:
+    for _ in range(2):
+        response = await client.post(EVENTS_PATH, json=envelope(seq=1, ageHours=1))
+        assert response.status_code == 204
+    assert len(await raw_events(app)) == 2
+    assert await ingest_batches(app) == []
+    assert await rejection_counts(app) == {}
+
+
+@pytest.mark.parametrize(
+    ("delivery", "stored"),
+    [
+        ({}, (None, None)),
+        ({"seq": 0, "ageHours": 0}, (0, 0)),
+        ({"seq": 1_000_000, "ageHours": 168}, (1_000_000, 168)),
+        ({"seq": 1_000_001, "ageHours": 169}, (None, None)),
+        ({"seq": 12_345_678, "ageHours": 1}, (None, 1)),
+        ({"seq": -1, "ageHours": -1}, (None, None)),
+        ({"seq": True, "ageHours": False}, (None, None)),
+        ({"seq": 1.0, "ageHours": "2"}, (None, None)),
+    ],
+)
+async def test_delivery_fields(
+    client: AsyncClient,
+    app: FastAPI,
+    delivery: dict[str, object],
+    stored: tuple[int | None, int | None],
+) -> None:
+    response = await client.post(EVENTS_PATH, json=envelope(batchId=BATCH_ID, **delivery))
+    assert response.status_code == 204
+    assert [row[2:4] for row in await ingest_batches(app)] == [stored]
+    assert len(await raw_events(app)) == 1
+    assert await rejection_counts(app) == {}
 
 
 @pytest.mark.parametrize(
@@ -272,6 +361,10 @@ async def test_invalid_transport(
         (envelope(context=[]), "invalid_envelope"),
         (envelope(context={}), "invalid_envelope"),
         (envelope(events={}), "invalid_envelope"),
+        (envelope(batchId="c" * 63), "invalid_envelope"),
+        (envelope(batchId="g" * 64), "invalid_envelope"),
+        (envelope(batchId=None), "invalid_envelope"),
+        (envelope(batchId=123), "invalid_envelope"),
     ],
 )
 async def test_invalid_envelope(
