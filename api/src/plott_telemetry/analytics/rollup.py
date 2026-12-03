@@ -61,7 +61,7 @@ async def run_rollup(
         RawEvent.node_version,
         RawEvent.ci,
     )
-    # shortcut: schedule well after 00:00 UTC, reprocess rolled-up days if late commits are missed.
+    # shortcut: a rolled-up day is never recomputed, reprocess it if events commit after the run.
     rolled_up = select(1).where(DailyUsageRollup.day == day).exists()
     groups = (
         select(
