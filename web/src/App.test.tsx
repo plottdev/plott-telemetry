@@ -345,6 +345,15 @@ describe("analytics views", () => {
     expect(installs.parentElement).toHaveTextContent("12");
     expect(installs.parentElement).toHaveTextContent("+3");
     expect(screen.getByText("-10 pp")).toBeVisible();
+    const active = screen.getByText("Active Sessions", { selector: "dt" });
+    expect(active.parentElement).toHaveTextContent("11");
+    expect(active.parentElement).toHaveTextContent("-2");
+    const clients = await screen.findByRole("table", {
+      name: "Sessions by client",
+    });
+    const [, codex, cli] = within(clients).getAllByRole("row");
+    expect(codex).toHaveTextContent("codex1397stdin × 5, sigterm × 2");
+    expect(cli).toHaveTextContent("CLI320—No reported end reasons");
 
     fireEvent.click(screen.getByText("View daily data"));
     expect(
@@ -422,6 +431,12 @@ describe("analytics views", () => {
       "2",
     );
     expect(screen.getByText("10%")).toBeVisible();
+    expect(screen.getByText("Late Batches").parentElement).toHaveTextContent(
+      "3",
+    );
+    expect(
+      screen.getByText("Sessions Missing Batches").parentElement,
+    ).toHaveTextContent("1");
     const table = screen.getByRole("table", { name: "Rejection reasons" });
     expect(
       within(table).getByRole("rowheader", { name: "too_large" }),

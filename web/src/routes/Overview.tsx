@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
-import { overview, tools } from "../api/queries";
+import { overview, sessions, tools } from "../api/queries";
 import { DailyChart } from "../components/charts/DailyChart";
 import { colors } from "../components/charts/theme";
+import { DataTable } from "../components/ui/DataTable";
 import { count } from "../components/ui/format";
 import { KpiCard } from "../components/ui/KpiCard";
 import { Panel } from "../components/ui/Panel";
@@ -13,6 +14,7 @@ import type { Days } from "./period";
 const metrics = [
   ["active_installs", "Active Installs"],
   ["sessions", "Sessions"],
+  ["active_sessions", "Active Sessions"],
   ["mcp_tool_calls", "MCP Tool Calls"],
   ["mcp_error_rate", "MCP Error Rate"],
   ["cli_commands", "CLI Commands"],
@@ -53,21 +55,24 @@ export function Overview() {
             ))}
           </dl>
           {current.active_installs ? (
-            <div className="overview-grid">
-              <Panel title="Daily Activity" subtitle="Counts by day in UTC">
-                {daily.length ? (
-                  <DailyChart
-                    title="Daily activity"
-                    description="MCP calls, MCP errors, and active installs by UTC day."
-                    rows={daily}
-                    series={activity}
-                  />
-                ) : (
-                  <EmptyState />
-                )}
-              </Panel>
-              <ToolHighlights days={days} />
-            </div>
+            <>
+              <div className="overview-grid">
+                <Panel title="Daily Activity" subtitle="Counts by day in UTC">
+                  {daily.length ? (
+                    <DailyChart
+                      title="Daily activity"
+                      description="MCP calls, MCP errors, and active installs by UTC day."
+                      rows={daily}
+                      series={activity}
+                    />
+                  ) : (
+                    <EmptyState />
+                  )}
+                </Panel>
+                <ToolHighlights days={days} />
+              </div>
+              <SessionsByClient days={days} />
+            </>
           ) : (
             <Panel title="Daily Activity">
               <EmptyState />
@@ -76,6 +81,67 @@ export function Overview() {
         </>
       )}
     </StatsPage>
+  );
+}
+
+function SessionsByClient({ days }: { days: Days }) {
+  const query = useQuery(sessions(days));
+
+  return (
+    <Panel
+      title="Sessions by Client"
+      subtitle="Active sessions ran at least one MCP tool or CLI command."
+    >
+      <QueryContent query={query}>
+        {(rows) => (
+          <DataTable
+            label="Sessions by client"
+            rows={rows}
+            rowKey={(row) => row.mcp_client ?? ""}
+            columns={[
+              {
+                label: "MCP client",
+                cell: (row) =>
+                  row.mcp_client ? <code>{row.mcp_client}</code> : "CLI",
+              },
+              {
+                label: "Connected",
+                numeric: true,
+                cell: (row) => count(row.connected_sessions),
+              },
+              {
+                label: "Active",
+                numeric: true,
+                cell: (row) => count(row.active_sessions),
+              },
+              {
+                label: "Ended",
+                numeric: true,
+                cell: (row) => count(row.ended_sessions),
+              },
+              {
+                label: "Top end reasons",
+                cell: (row) =>
+                  row.end_reasons.length ? (
+                    row.end_reasons
+                      .slice(0, 3)
+                      .map(
+                        ({ reason, sessions }) =>
+                          `${reason} × ${count(sessions)}`,
+                      )
+                      .join(", ")
+                  ) : (
+                    <>
+                      <span aria-hidden="true">—</span>
+                      <span className="sr-only">No reported end reasons</span>
+                    </>
+                  ),
+              },
+            ]}
+          />
+        )}
+      </QueryContent>
+    </Panel>
   );
 }
 

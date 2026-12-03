@@ -31,6 +31,11 @@ export function Ingest() {
             <KpiCard label="Accepted Events" value={data.accepted_events} />
             <KpiCard label="Rejected Events" value={data.rejected_events} />
             <KpiCard label="Rejection Rate" value={data.rejection_rate} rate />
+            <KpiCard label="Late Batches" value={data.late_batches} />
+            <KpiCard
+              label="Sessions Missing Batches"
+              value={data.sessions_with_missing_batches}
+            />
           </dl>
           <Panel
             title="Daily Accepted vs Rejected"

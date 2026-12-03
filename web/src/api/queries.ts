@@ -74,6 +74,18 @@ export const commands = (days: number) =>
       ),
   });
 
+export const sessions = (days: number) =>
+  queryOptions({
+    queryKey: ["stats", "sessions", days],
+    queryFn: async ({ signal }) =>
+      requireData(
+        await api.GET("/v1/stats/sessions", {
+          params: { query: { days } },
+          signal,
+        }),
+      ),
+  });
+
 export const environment = (days: number) =>
   queryOptions({
     queryKey: ["stats", "environment", days],
