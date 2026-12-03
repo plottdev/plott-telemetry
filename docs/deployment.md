@@ -120,7 +120,7 @@ For a single-host Coolify deployment, build `web/Dockerfile` with context `web/`
   ```
 
 - [ ] Inspect Traefik, API, PostgreSQL, and nginx logs where applicable. Confirm none contain the synthetic IPs, user agent, actual client IP, or request body. Confirm the API logs the route template, method, status, and duration.
-- [ ] Confirm unauthenticated requests to `/v1/stats/overview` and `/mcp` return `401`. Connect a client to `https://telemetry.plott.dev/mcp` with its Bearer token, list tools, and call `get_overview`. [MCP client setup](../README.md#connect-an-mcp-client)
+- [ ] Confirm unauthenticated requests to `/v1/stats/overview` and `/mcp` return `401`. Connect a client to `https://telemetry.plott.dev/mcp` with its Bearer token, list tools, and call `get_overview`.
 - [ ] Log in at `https://stats.plott.dev`. Confirm the test event appears and that refreshing the dashboard preserves the session.
 - [ ] Confirm the rollup schedule is active and the latest database backup can be restored. Keep track of failed task runs and backup age.
 

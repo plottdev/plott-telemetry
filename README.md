@@ -1,6 +1,8 @@
 # Plott Telemetry
 
-Plott Telemetry is the open-source telemetry receiver and private analytics dashboard for Plott. It tracks adoption, command usage, and MCP tool outcomes. Operators can read the same analytics through the dashboard, authenticated REST endpoints, or read-only MCP tools.
+Plott Telemetry is the usage analytics service behind [Plott](https://plott.dev), an agent-driven design canvas. It receives anonymous events from the Plott CLI and MCP server and turns them into answers a maintainer needs: how Plott is being used, which tools fail, and whether the last release changed anything.
+
+Those answers are exposed through an MCP server for agents, a React dashboard for people, and the authenticated REST API behind the dashboard.
 
 ```mermaid
 flowchart LR
@@ -12,25 +14,73 @@ flowchart LR
     Rollup[Daily rollup and retention job] --> DB
 ```
 
-The Python 3.13 API uses uv, Pydantic, async SQLAlchemy with psycopg, Alembic migrations, and the official Python MCP SDK. The React 19 dashboard uses strict TypeScript, Vite, pnpm, TanStack Router and Query, Tailwind CSS, and Observable Plot. Its API types are generated from the FastAPI OpenAPI schema.
+## MCP server
+
+The analytics are available as six read-only MCP tools at `/mcp`, over stateless Streamable HTTP:
+
+| Tool | Returns |
+| --- | --- |
+| `get_overview` | Usage totals for a period and the period before it |
+| `get_mcp_tool_health` | Call counts, failure rates, and error codes by tool |
+| `get_cli_usage` | Command runs and success rates |
+| `get_sessions` | Connected, active, and ended sessions by MCP client |
+| `get_adoption_breakdown` | Installs by version, platform, MCP client, and CI use |
+| `get_ingest_health` | Accepted events, rejections by reason, late and missing batches |
+
+Every tool returns typed, structured data, so `/mcp` works for a quick question in an editor and as a building block for automation. You can ask Claude or Codex which MCP clients people are on without opening the dashboard. The same tools can feed a background agent: a scheduled job that posts a weekly adoption summary to a team channel, or a release check that compares `get_mcp_tool_health` before and after a version ships and opens an issue when failure rates climb.
+
+## Dashboard
+
+Five pages read from authenticated `GET /v1/stats/*` endpoints, each filtered by a period kept in the URL:
+
+- **Overview** shows active installs, sessions, and daily activity against the previous period.
+- **MCP Tools** shows call volume, failure rates, and error codes by tool.
+- **CLI Commands** shows how often each command runs and how often it succeeds.
+- **Environment** breaks installs down by Plott version, MCP client, operating system, architecture, Node.js version, and CI use.
+- **Ingest Health** shows accepted and rejected events, rejection reasons, duplicate and late batches, and sessions with missing batches.
+
+## Ingestion
+
+One public endpoint, `POST /v1/events`, accepts batches under a closed [contract](docs/telemetry-contract.md). A body over 16 KiB is rejected before it is parsed. A batch holds up to 200 events, and each event is validated on its own, so one bad event does not cost the rest of the batch. A re-sent batch is stored once.
 
 ## Privacy and access
 
-The receiver accepts a bounded, allowlisted v1 envelope. It discards unknown fields, counts invalid events without keeping their payloads, and rounds accepted timestamps down to the UTC hour. It never stores or logs client IPs, user agents, forwarded IPs, or arbitrary request headers. Raw events and batch records expire after 365 UTC days. Daily rollups and daily and monthly active counts contain aggregates only and are retained indefinitely. See the [telemetry contract](docs/telemetry-contract.md).
+The service is built so that it cannot identify anyone, including by accident.
 
-The public routes accept telemetry and report health. Stats require an admin Bearer token or signed HttpOnly session cookie. MCP requires a Bearer token. An empty admin token disables admin access.
+- It never stores or logs client IPs, user agents, forwarded addresses, or arbitrary request headers. Request logs hold the method, the route template, the status code, and the duration.
+- Fields are allowlisted. Unknown fields are dropped, and invalid events are counted without keeping their payloads.
+- Timestamps are rounded down to the UTC hour before they are stored.
+- Raw events expire after 365 days. Only aggregates are kept longer.
 
-## Run locally
+Only the ingestion endpoint and the health check are public. Everything else needs the admin token, as a Bearer header or as a signed `HttpOnly` session cookie in the browser. An empty token disables admin access.
 
-Install Docker with the Compose plugin. From the repository root, copy the local settings and generate a token.
+## How it is built
+
+| Layer | Stack |
+| --- | --- |
+| API | Python 3.13, FastAPI, Pydantic, async SQLAlchemy 2 with psycopg 3, Alembic, the official MCP SDK |
+| Dashboard | React 19, strict TypeScript, Vite, TanStack Router and Query, Tailwind CSS, Observable Plot |
+| Data | PostgreSQL 17 |
+| Tooling | uv, pnpm, Ruff, Pyright, Biome, pytest, Vitest, Docker Compose, GitHub Actions |
+
+- **One query layer.** The REST endpoints and the MCP tools call the same functions in `api/src/plott_telemetry/analytics/`, so the dashboard and an agent cannot disagree about a number.
+- **Generated API types.** FastAPI produces the OpenAPI schema, the dashboard's TypeScript client types are generated from it, and CI fails if the two drift.
+- **The URL is the dashboard state.** The selected period is a validated TanStack Router search param, so any view can be linked or reloaded. Each page is loaded on demand.
+- **Charts behind one module.** Observable Plot is imported only in `web/src/components/charts/`, which keeps the chart style consistent and the library replaceable.
+- **Exact counts first.** Distinct installs are counted from raw events for periods up to 180 days. A daily job rolls completed days into aggregates.
+- **Tests run against PostgreSQL.** The API test suite runs directly against PostgreSQL 17 rather than an embedded substitute.
+- **Privacy is tested.** A Docker smoke test sends real traffic through the built images and asserts that the client IPs, user agent, and raw paths it sent never appear in the API, nginx, or PostgreSQL logs.
+
+## Try it with sample data
+
+You need Docker with the Compose plugin. Create `.env` from the example file and generate an admin token:
 
 ```sh
 cp .env.example .env
-chmod 600 .env
 openssl rand -hex 32
 ```
 
-Put the generated value in `ADMIN_API_TOKEN` in `.env`, then build the stack and initialize the database.
+Put the generated value in `ADMIN_API_TOKEN` in `.env`. Then start the stack, create the schema, and load 45 days of synthetic activity:
 
 ```sh
 docker compose up -d --build
@@ -38,88 +88,12 @@ docker compose exec api alembic upgrade head
 docker compose exec api plott-telemetry seed
 ```
 
-Use `seed` on a fresh local database to populate the dashboard with synthetic activity. Open [http://localhost:8080](http://localhost:8080) and enter the token. The API listens at [http://localhost:8000](http://localhost:8000). Set `WEB_PORT`, `API_PORT`, or `POSTGRES_PORT` in `.env` to change the loopback ports. Use `docker compose down` to stop the stack and keep its database volume.
+Open [http://localhost:8080](http://localhost:8080) and sign in with the token. To try the MCP tools, point a client at `http://localhost:8000/mcp` with the same token as a Bearer header.
 
-### Send a real Plott event
+## Development
 
-From a Plott source checkout with its dependencies installed, build the CLI and run a command with a temporary Plott home and the local receiver URL. The temporary home gives the test a separate install ID.
+`./scripts/check.sh` runs the linters, type checkers, tests, and builds for both workspaces. `./scripts/smoke-docker.sh` runs the end-to-end Docker test. The [deployment guide](docs/deployment.md) covers a production setup with Coolify and Cloudflare.
 
-```sh
-node --run build
-export PLOTT_HOME="$(mktemp -d)"
-export PLOTT_TELEMETRY_URL=http://localhost:8000/v1/events
-node packages/cli/dist/cli/main.js new "$PLOTT_HOME/design.plott"
-```
+## License
 
-Refresh the dashboard to see the CLI run. Use the same endpoint override in the Plott process environment when testing Plott's own MCP telemetry.
-
-## Connect an MCP client
-
-The deployed Streamable HTTP endpoint is `https://telemetry.plott.dev/mcp`. For clients running on the same machine as Docker, use `http://localhost:8000/mcp` and your local token. The server offers `get_overview`, `get_mcp_tool_health`, `get_cli_usage`, `get_sessions`, `get_adoption_breakdown`, and `get_ingest_health`.
-
-### Claude Code
-
-Set `PLOTT_TELEMETRY_ADMIN_TOKEN` in the environment that launches Claude Code. Add this server to the working project's `.mcp.json`, then check the connection with `/mcp`. Keep the token in the environment. [Claude Code MCP configuration](https://code.claude.com/docs/en/mcp#environment-variable-expansion-in-mcp-json)
-
-```json
-{
-  "mcpServers": {
-    "plott-telemetry": {
-      "type": "http",
-      "url": "https://telemetry.plott.dev/mcp",
-      "headers": {
-        "Authorization": "Bearer ${PLOTT_TELEMETRY_ADMIN_TOKEN}"
-      }
-    }
-  }
-}
-```
-
-### Claude Desktop
-
-In **Customize → Connectors**, add a custom web connector for `https://telemetry.plott.dev/mcp`. Select **No sign-in** and add a required `Authorization` request header with the value `Bearer YOUR_ADMIN_API_TOKEN`. Use a private connector because everyone with access to a shared connector uses its credential. The web connector requires public HTTPS and access to Claude's request-header feature. [Claude connector authentication](https://claude.com/docs/connectors/custom/add-unlisted#authenticate-with-request-headers)
-
-For a local connection or an account without request headers, use the `mcp-remote` stdio bridge with Node.js. In Claude Desktop, open **Settings → Developer → Edit Config** and add the entry below to `claude_desktop_config.json`. Set the absolute path to a private file containing one line, `Authorization: Bearer YOUR_ADMIN_API_TOKEN`. Restrict the file to your user and restart Claude Desktop. For loopback, use `http://localhost:8000/mcp`. [Bridge documentation](https://github.com/punkpeye/mcp-remote#custom-headers)
-
-```json
-{
-  "mcpServers": {
-    "plott-telemetry": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "mcp-remote@0.17.2",
-        "https://telemetry.plott.dev/mcp",
-        "--transport",
-        "http-only",
-        "--header-file",
-        "/absolute/path/to/telemetry-headers.txt"
-      ]
-    }
-  }
-}
-```
-
-### Codex CLI
-
-Set `PLOTT_TELEMETRY_ADMIN_TOKEN` in the environment that launches Codex. Register the server and confirm it is connected with `/mcp`.
-
-```sh
-codex mcp add plott-telemetry --url https://telemetry.plott.dev/mcp \
-  --bearer-token-env-var PLOTT_TELEMETRY_ADMIN_TOKEN
-```
-
-## Verify and deploy
-
-With uv, Python 3.13, Node.js 24, and the pnpm version in `web/package.json` available, run the workspace checks and the isolated Docker smoke test.
-
-```sh
-(cd api && uv sync --frozen)
-pnpm --dir web install --frozen-lockfile
-./scripts/check.sh
-./scripts/smoke-docker.sh
-```
-
-The workspace checks use the PostgreSQL 17 test service. The smoke test exercises real HTTP ingestion, authenticated REST and MCP, the nginx dashboard, and container log privacy. It removes its containers and database volume on exit.
-
-Follow the [deployment guide](docs/deployment.md) to publish on GitHub and deploy with Coolify and Cloudflare. See [LICENSE](LICENSE) for license terms.
+[Apache 2.0](LICENSE)
