@@ -1,13 +1,6 @@
-# Plott Telemetry Ingestion Contract (v1)
+# Plott Telemetry Ingestion Contract
 
-This specification is the server refinement of the approved client/server contract in `plott/docs/telemetry.md` (2026-12-01).
-
-Server-side refinements added beyond `plott/docs/telemetry.md`:
-- Explicit `413 Payload Too Large` status for bodies exceeding 16 KiB (`16384` bytes).
-- Strict regex bounds for `plott`, `node`, `mcpClientVersion`, and 64-char hex IDs (stored lowercase).
-- Explicit closed `os` and `arch` allowlists (normalizing unknown non-empty strings to `"other"`).
-- Upper bound on `mcp.tool.count` (`1 <= count <= 100000`).
-- Closed list of bounded `ingest_rejections` reason codes for both envelope-level and per-event rejections.
+This is the contract the server enforces on `POST /v1/events`: what it accepts, what it normalizes, what it rejects, and what it stores.
 
 ## Core Privacy Principle
 
