@@ -202,14 +202,15 @@ volumes:
 
 PostgreSQL statement and connection logging are off by default. The API image disables Uvicorn access logs and WebSocket handling and emits structured request summaries. `cloudflared` does not log requests at its default level. The API sees `cloudflared` as its peer and never the client IP.
 
-Create `deploy.sh`. It builds the API from the checked-out commit, applies migrations before the new image takes traffic, and starts the stack.
+Create `deploy.sh`. It checks out a commit of `main`, the latest one unless you pass a commit SHA. Then it builds the API, applies migrations before the new image takes traffic, and starts the stack.
 
 ```sh
 cat > deploy.sh <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 cd /opt/plott-telemetry
-git -C src pull --ff-only
+git -C src fetch --quiet origin main
+git -C src checkout --quiet --detach "${1:-origin/main}"
 docker compose build api
 docker compose pull cloudflared
 docker compose up -d --wait postgres
@@ -221,7 +222,46 @@ chmod 700 deploy.sh
 ./deploy.sh
 ```
 
-Run `./deploy.sh` again for each release. Keep migrations compatible with the previous image, because the old container serves traffic while they run. Confirm the tunnel shows **Healthy** in Cloudflare Zero Trust.
+Run `./deploy.sh` again for each release, or let GitHub Actions run it as described below. Keep migrations compatible with the previous image, because the old container serves traffic while they run. Confirm the tunnel shows **Healthy** in Cloudflare Zero Trust.
+
+### Deploy from GitHub Actions
+
+`.github/workflows/deploy.yml` runs `deploy.sh` on the VM with the exact commit that passed CI on `main`. It stays skipped until the repository variables below exist. It authenticates with [Workload Identity Federation](https://cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines), so no Google key is stored in GitHub, and it reaches the VM through IAP. The service account logs in through OS Login with admin rights and runs `deploy.sh` as the owner of `/opt/plott-telemetry`. Treat push access to `main` as root access to the VM.
+
+Run these commands once on your machine, after the first manual `./deploy.sh` has succeeded.
+
+```sh
+PROJECT_ID=YOUR_PROJECT_ID
+REPO=YOUR_ORG/plott-telemetry
+PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+REPO_ID="$(gh api "repos/$REPO" --jq .id)"
+SA="github-deploy@$PROJECT_ID.iam.gserviceaccount.com"
+POOL="projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github"
+
+gcloud services enable iamcredentials.googleapis.com sts.googleapis.com
+gcloud iam workload-identity-pools create github --location=global
+gcloud iam workload-identity-pools providers create-oidc plott-telemetry \
+  --location=global --workload-identity-pool=github \
+  --issuer-uri=https://token.actions.githubusercontent.com \
+  --attribute-mapping=google.subject=assertion.sub,attribute.repository_id=assertion.repository_id \
+  --attribute-condition="assertion.repository_id == '$REPO_ID' && assertion.ref == 'refs/heads/main'"
+
+gcloud iam service-accounts create github-deploy
+gcloud iam service-accounts add-iam-policy-binding "$SA" \
+  --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/$POOL/attribute.repository_id/$REPO_ID"
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:$SA" --role=roles/compute.osAdminLogin
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:$SA" --role=roles/iap.tunnelResourceAccessor
+
+gh variable set GCP_ZONE --repo "$REPO" --body us-central1-a
+gh variable set GCP_SERVICE_ACCOUNT --repo "$REPO" --body "$SA"
+gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER --repo "$REPO" --body "$POOL/providers/plott-telemetry"
+gh variable set GCP_PROJECT_ID --repo "$REPO" --body "$PROJECT_ID"
+```
+
+The provider accepts only tokens from this repository's `main` branch. It matches the numeric repository ID, which cannot be reused if the repository is deleted. Set `GCP_PROJECT_ID` last, because it switches the workflow on. Then start **Actions → Deploy → Run workflow** on `main` and confirm the log ends with the `alembic current` output. A new IAM binding can take a few minutes to apply.
 
 ## 8. Schedule rollups and backups
 
@@ -354,7 +394,7 @@ After a successful build, attach `stats.plott.dev` in the Pages project's **Cust
 The same stack runs on any Linux VPS with Docker. Keep the Cloudflare Tunnel there as well. It needs no origin firewall, origin certificate, or DNS change, because the hostname follows the tunnel token.
 
 1. On the VPS, repeat sections 5 and 7 up to `deploy.sh`, copying `.env`, `compose.yaml`, `deploy.sh`, `backup-r2.sh`, and the `rclone` config from the VM. Start only PostgreSQL with `docker compose up -d --wait postgres`.
-2. On the VM, stop ingestion with `docker compose stop cloudflared api` and run `./backup-r2.sh` to take a final dump. Clients get errors from Cloudflare until step 4. Events sent in that window are lost unless the client retries, so keep it short.
+2. Delete the `GCP_PROJECT_ID` repository variable so the deploy workflow cannot restart the old stack. On the VM, stop ingestion with `docker compose stop cloudflared api` and run `./backup-r2.sh` to take a final dump. Clients get errors from Cloudflare until step 4. Events sent in that window are lost unless the client retries, so keep it short.
 3. On the VPS, restore that dump into the empty database before any migration runs.
 
    ```sh
