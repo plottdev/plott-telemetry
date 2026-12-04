@@ -1,6 +1,20 @@
 # Deploy Plott Telemetry
 
-This guide uses a Coolify VPS with Traefik and managed PostgreSQL 17. Cloudflare fronts the API at `https://telemetry.plott.dev` and Cloudflare Pages serves the dashboard at `https://stats.plott.dev`. Substitute your own hostnames consistently if you use another domain.
+This guide runs the backend on a single Google Compute Engine `e2-micro` VM with Docker Compose: PostgreSQL 17, the API, and `cloudflared`. The VM has no public HTTP ports. A Cloudflare Tunnel exposes the API at `https://telemetry.plott.dev` behind Cloudflare's WAF and rate limiting. Cloudflare Pages serves the dashboard at `https://stats.plott.dev`, and Cloudflare R2 stores daily database dumps. Substitute your own hostnames consistently if you use another domain.
+
+## Cost
+
+| Component | Monthly cost | Notes |
+| --- | --- | --- |
+| `e2-micro` VM in `us-central1`, `us-east1`, or `us-west1` | $0 | One `e2-micro` per billing account is in the Compute Engine [Free Tier](https://cloud.google.com/free/docs/free-cloud-features). |
+| 20 GB `pd-balanced` boot disk | about $2 | The Free Tier covers only 30 GB of `pd-standard`, which gets 0.75 read IOPS per GiB (about 22 IOPS at 30 GB). That is too slow for PostgreSQL and swap. `pd-balanced` gets a 3,000 IOPS baseline at any size. [Disk performance](https://cloud.google.com/compute/docs/disks/performance) |
+| Ephemeral external IPv4 | $0 to about $3.65 | The VM needs it for outbound traffic. The Free Tier list does not mention external IPs, so check **Billing → Reports** after the first days. Never reserve a static IP. |
+| Internet egress on Standard Network Tier | $0 | Standard Tier includes 200 GiB of free egress per month. [Network Service Tiers pricing](https://cloud.google.com/network-tiers/pricing) |
+| Cloudflare DNS, Tunnel, WAF, Pages, R2 | $0 | R2 Standard includes 10 GB-month of free storage. [R2 pricing](https://developers.cloudflare.com/r2/pricing/) |
+
+The total stays under $6 per month. A Google AI Pro subscription includes a $10 monthly Google Cloud credit through the [Google Developer Program](https://developers.google.com/program), which covers it.
+
+A larger machine or Cloud SQL would exceed that credit. Cloud Run writes request logs with client IPs and user agents that can only be excluded after the fact, which conflicts with the zero-IP rule. The VM keeps the same container and PostgreSQL model as a regular VPS, so moving to one later is a dump and restore (section 12).
 
 ## 1. Publish on GitHub
 
@@ -13,51 +27,263 @@ git push -u origin main
 
 In GitHub Actions, confirm that the `api`, `web`, and `docker` jobs pass for the pushed commit before deploying.
 
-## 2. Create the production admin token
+## 2. Create the production secrets
 
 ```sh
-openssl rand -hex 32
+openssl rand -hex 32   # ADMIN_API_TOKEN
+openssl rand -hex 24   # POSTGRES_PASSWORD
 ```
 
-Save the output in a password manager and set it as a runtime secret in Coolify. The same token signs dashboard sessions and authenticates REST and MCP clients. Rotating it requires a redeploy with the new value and invalidates all active browser sessions and old Bearer credentials. Update client credentials and sign back in afterward.
+Save both in a password manager. Hex keeps the password safe inside `DATABASE_URL` without percent-encoding. The admin token signs dashboard sessions and authenticates REST and MCP clients. To rotate it, change `ADMIN_API_TOKEN` in `/opt/plott-telemetry/.env` and run `docker compose up -d api`. Rotation invalidates all browser sessions and old Bearer credentials. Update client credentials and sign back in afterward.
 
-## 3. Provision Coolify and PostgreSQL
+## 3. Set up billing
 
-1. Install Coolify on the VPS and confirm its Traefik proxy is running. Keep SSH and the Coolify admin interface restricted to operator access. Use a provider firewall or Docker-aware firewall rules for published ports. [Coolify firewall guide](https://coolify.io/docs/core/infrastructure/servers/firewall)
-2. In your Coolify project, add a managed PostgreSQL resource on the same server and choose a PostgreSQL 17 image, such as `postgres:17-alpine`. Set a strong database password and use `plott_telemetry` as the database name. Keep the database private and save the internal connection URL. [Coolify database guide](https://coolify.io/docs/databases)
-3. In Cloudflare R2, create a private Standard storage bucket and issue a token scoped to that bucket with object read/write access. In Coolify **Storage**, add the bucket name, S3 endpoint `https://ACCOUNT_ID.r2.cloudflarestorage.com`, and its access key and secret. Test the connection. R2 Standard includes 10 GB-month of free storage per month. [Coolify R2 setup](https://coolify.io/docs/core/s3-storage/r2), [R2 pricing](https://developers.cloudflare.com/r2/pricing/)
-4. In the PostgreSQL resource's **Backups** settings, add a daily schedule such as `0 3 * * *` and enable S3 upload to the R2 destination. Configure retention for the local files and R2 backups, using an R2 lifecycle rule if needed. Run a backup, confirm the object exists in R2, and test a restore to an isolated database. [Coolify backups](https://coolify.io/docs/databases/backups)
+1. If you have Google AI Pro, activate its benefits in the [Google Developer Program](https://developers.google.com/program) with the same Google account and link the monthly credit to your Cloud Billing account. Confirm it appears under **Billing → Credits**. Each monthly credit expires 12 months after it is issued.
+2. Under **Billing → Budgets & alerts**, create a $10 monthly budget with email alerts at 50% and 90%. Budgets only alert and do not stop spending, and the first alert can take several hours. [Budgets](https://cloud.google.com/billing/docs/how-to/budgets)
 
-### Deploy the API
+## 4. Create the VM
 
-Create a Dockerfile application connected to GitHub branch `main`. Set **Base Directory** to `/api` and **Dockerfile Location** to `/Dockerfile`. This builds the repository's `api/Dockerfile` with `api/` as its context. Set the exposed container port to `8000` and the domain to `https://telemetry.plott.dev`. Route through Traefik and leave the API container port unpublished on the VPS. [Coolify Dockerfile applications](https://coolify.io/docs/applications/builds/dockerfile)
+Install and authenticate the [`gcloud` CLI](https://cloud.google.com/sdk/docs/install). Select the project and enable the Compute Engine and Identity-Aware Proxy APIs.
 
-Leave Coolify's dashboard health-check override disabled. The image probes `GET /healthz` on its internal port using Python. The dashboard HTTP override needs curl or wget inside the image. [Coolify health checks](https://coolify.io/docs/applications/configuration/health-checks)
+```sh
+gcloud config set project YOUR_PROJECT_ID
+gcloud services enable compute.googleapis.com iap.googleapis.com
+```
 
-Set these application runtime variables in Coolify.
+Create a dedicated network. The `default` network ships with a rule that opens SSH to `0.0.0.0/0`. A new network denies all ingress except what you allow, and here that is SSH from the IAP range only. [IAP TCP forwarding](https://cloud.google.com/iap/docs/using-tcp-forwarding)
 
-| Variable | Value |
-| --- | --- |
-| `DATABASE_URL` | `postgresql+psycopg://USER:PASSWORD@INTERNAL_HOST:5432/plott_telemetry` |
-| `ADMIN_API_TOKEN` | The token from step 2 |
-| `COOKIE_SECURE` | `true` |
-| `CORS_ORIGINS` | `["https://stats.plott.dev"]` |
-| `PORT` | `8000` |
+```sh
+gcloud compute networks create plott-vpc --subnet-mode=auto
+gcloud compute firewall-rules create plott-allow-iap-ssh \
+  --network=plott-vpc --direction=INGRESS --action=ALLOW --rules=tcp:22 \
+  --source-ranges=35.235.240.0/20 --target-tags=plott-iap-ssh
+```
 
-Use the internal PostgreSQL hostname from Coolify. Change the internal URL's scheme to `postgresql+psycopg://` and preserve percent-encoding in credentials. Enter `CORS_ORIGINS` as the literal JSON list shown above. A bare URL fails settings validation at startup.
+Create the VM in a Free Tier region. It has no service account because nothing on it calls Google Cloud APIs.
 
-Set **Pre-deployment command** to `alembic upgrade head`. Coolify runs this hook inside the current container and skips it on the first deploy. For initial setup and releases with new migrations, also set **Post-deployment command** to `alembic upgrade head` so Alembic sees the new image's migration files. Both commands run directly on `PATH`. Check the post-deployment log for success before allowing traffic. `/healthz` checks database connectivity. Keep traffic paused while applying a new schema, use migrations compatible with the previous image during rolling deployments, and confirm the new revision with `alembic current` in the application terminal. [Coolify deployment commands](https://coolify.io/docs/applications/builds/dockerfile#deployment-commands)
+```sh
+gcloud compute instances create plott-telemetry \
+  --zone=us-central1-a \
+  --machine-type=e2-micro \
+  --image-project=debian-cloud --image-family=debian-13 \
+  --boot-disk-type=pd-balanced --boot-disk-size=20GB \
+  --network-interface=network=plott-vpc,network-tier=STANDARD \
+  --tags=plott-iap-ssh \
+  --metadata=enable-oslogin=TRUE \
+  --no-service-account --no-scopes \
+  --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring
+```
 
-### Schedule rollups and verify origin logging
+Connect over IAP. Project owners already have the roles it needs. Other operators need `roles/iap.tunnelResourceAccessor` and `roles/compute.osAdminLogin`.
 
-1. In the API resource's **Scheduled Tasks**, add a task with frequency `0 2 * * *` and command `plott-telemetry rollup`. Set the server's task timezone to UTC. The command aggregates completed UTC days and months and purges raw events and batch records beyond the 365-day window. Run it manually once and review the exit status and JSON counts. [Coolify scheduled tasks](https://coolify.io/docs/core/automation/scheduled-tasks/overview)
-2. In **Servers → your server → Proxy → Configuration**, keep Traefik access logging disabled. Verify that the proxy configuration and any attached log drain omit client IPs, forwarded IP headers, request headers and bodies, and user agents. Keep PostgreSQL statement and connection logging disabled for routine operation. The API image disables Uvicorn access logs and WebSocket handling and emits structured request summaries.
+```sh
+gcloud compute ssh plott-telemetry --zone=us-central1-a --tunnel-through-iap
+```
 
-## 4. Protect the API with Cloudflare
+## 5. Prepare the VM
 
-1. In the Cloudflare zone, create a **Proxied** `A` record for `telemetry.plott.dev` pointing to the VPS IPv4 address. Add a proxied `AAAA` record only if the origin serves IPv6. Configure a hostname-matching origin certificate in Traefik. For Let's Encrypt behind the origin firewall, use Coolify's DNS-01 challenge with a Cloudflare token scoped to DNS edits for this zone. Enable **Full (strict)** in Cloudflare's **SSL/TLS** settings after the origin certificate is ready, and redirect client HTTP to HTTPS. [Coolify DNS challenge](https://coolify.io/docs/core/networking/proxy/traefik/dns-challenge), [Cloudflare Full (strict)](https://developers.cloudflare.com/ssl/origin-configuration/ssl-modes/full-strict/)
-2. Restrict inbound VPS ports `80` and `443` to the current Cloudflare IPv4 and IPv6 ranges at the provider firewall. Reject other sources on those ports and keep the API and database ports unpublished. Verify from outside the Cloudflare network that connecting directly to the VPS on either port fails, including with the correct Host header or TLS SNI. As an alternative, use Cloudflare Tunnel and close public ingress to those origin ports. [Cloudflare IP ranges](https://www.cloudflare.com/ips/), [Cloudflare origin protection](https://developers.cloudflare.com/fundamentals/security/protect-your-origin-server/)
-3. Enable **Normalize incoming URLs** and **Normalize URLs to origin** under URL normalization so the edge rules and origin see the same normalized paths. In Cloudflare's **Security → WAF → Rate limiting rules**, use the rules for your plan below. On Business or an eligible Enterprise plan, create both rules with the Method field. Count by IP and use the **Block** action on every plan. Cloudflare uses the client IP at the edge for these counters. Keep request-level log exports that include client IPs or headers disabled. [Cloudflare URL normalization](https://developers.cloudflare.com/rules/normalization/settings/)
+Run these commands inside the SSH session. Google's Debian images already install security updates daily with `unattended-upgrades`. [Debian image configuration](https://cloud.google.com/compute/docs/images/os-details)
+
+Set UTC and add 2 GiB of swap. The VM has 1 GiB of RAM, and swap absorbs image builds and short spikes.
+
+```sh
+sudo timedatectl set-timezone UTC
+sudo fallocate -l 2G /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-swap.conf
+sudo sysctl -p /etc/sysctl.d/99-swap.conf
+```
+
+Install Docker Engine with the Compose plugin from [Docker's Debian repository](https://docs.docker.com/engine/install/debian/), plus `git` and `rclone`.
+
+```sh
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl git rclone
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+  | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+sudo apt-get update
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo gpasswd -a "$USER" docker
+```
+
+OS Login users are not listed in `/etc/passwd`, so use `gpasswd` instead of `usermod` to join the `docker` group. Reconnect over SSH for the group to take effect.
+
+## 6. Create the Cloudflare Tunnel
+
+1. In **Cloudflare Zero Trust → Networks → Tunnels**, create a **Cloudflared** tunnel named `plott-telemetry` and copy its token. [Create a remote tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/get-started/create-remote-tunnel/)
+2. Add a published application route with hostname `telemetry.plott.dev`, service type `HTTP`, and URL `api:8000`, which is the API's name on the Compose network. Cloudflare creates the proxied DNS record.
+
+## 7. Deploy the stack
+
+Everything lives in `/opt/plott-telemetry`, with the repository checked out in `src/`.
+
+```sh
+sudo mkdir -p /opt/plott-telemetry
+sudo chown "$USER:$USER" /opt/plott-telemetry
+cd /opt/plott-telemetry
+git clone https://github.com/YOUR_ORG/plott-telemetry.git src
+```
+
+Create `.env` with owner-only permissions. Enter `CORS_ORIGINS` as the literal JSON list shown. A bare URL fails settings validation at startup.
+
+```sh
+umask 077
+cat > .env <<'EOF'
+POSTGRES_PASSWORD=REPLACE_WITH_POSTGRES_PASSWORD
+ADMIN_API_TOKEN=REPLACE_WITH_ADMIN_API_TOKEN
+TUNNEL_TOKEN=REPLACE_WITH_TUNNEL_TOKEN
+CORS_ORIGINS=["https://stats.plott.dev"]
+EOF
+```
+
+Create `compose.yaml`. It publishes no host ports, sizes PostgreSQL for 1 GiB of RAM, and rotates container logs so they cannot fill the disk.
+
+```yaml
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    command: postgres -c shared_buffers=128MB -c work_mem=4MB -c maintenance_work_mem=64MB -c max_connections=50
+    environment:
+      POSTGRES_DB: plott_telemetry
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "plott_telemetry"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    mem_limit: 384m
+    logging: *logging
+
+  api:
+    build: ./src/api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/plott_telemetry
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:?required}
+      COOKIE_SECURE: "true"
+      CORS_ORIGINS: ${CORS_ORIGINS:?required}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 320m
+    logging: *logging
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?required}
+    depends_on:
+      api:
+        condition: service_healthy
+    mem_limit: 128m
+    logging: *logging
+
+volumes:
+  pgdata:
+```
+
+PostgreSQL statement and connection logging are off by default. The API image disables Uvicorn access logs and WebSocket handling and emits structured request summaries. `cloudflared` does not log requests at its default level. The API sees `cloudflared` as its peer and never the client IP.
+
+Create `deploy.sh`. It builds the API from the checked-out commit, applies migrations before the new image takes traffic, and starts the stack.
+
+```sh
+cat > deploy.sh <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+cd /opt/plott-telemetry
+git -C src pull --ff-only
+docker compose build api
+docker compose pull cloudflared
+docker compose up -d --wait postgres
+docker compose run --rm api alembic upgrade head
+docker compose up -d --wait
+docker compose run --rm api alembic current
+EOF
+chmod 700 deploy.sh
+./deploy.sh
+```
+
+Run `./deploy.sh` again for each release. Keep migrations compatible with the previous image, because the old container serves traffic while they run. Confirm the tunnel shows **Healthy** in Cloudflare Zero Trust.
+
+## 8. Schedule rollups and backups
+
+1. In Cloudflare R2, create a private Standard bucket named `plott-telemetry-backups`. Add a lifecycle rule that deletes objects after 30 days, or your own retention period. Issue an API token scoped to that bucket with object read and write access.
+2. Configure `rclone` on the VM and check it with `rclone ls r2:plott-telemetry-backups`. A bucket-scoped token cannot list or create buckets, so `no_check_bucket` skips that check. [R2 with rclone](https://developers.cloudflare.com/r2/examples/rclone/)
+
+   ```sh
+   mkdir -p ~/.config/rclone
+   umask 077
+   cat > ~/.config/rclone/rclone.conf <<'EOF'
+   [r2]
+   type = s3
+   provider = Cloudflare
+   access_key_id = REPLACE_WITH_ACCESS_KEY_ID
+   secret_access_key = REPLACE_WITH_SECRET_ACCESS_KEY
+   endpoint = https://REPLACE_WITH_ACCOUNT_ID.r2.cloudflarestorage.com
+   acl = private
+   no_check_bucket = true
+   EOF
+   ```
+
+3. Create `backup-r2.sh`.
+
+   ```sh
+   cat > /opt/plott-telemetry/backup-r2.sh <<'EOF'
+   #!/usr/bin/env bash
+   set -euo pipefail
+   cd /opt/plott-telemetry
+   stamp="$(date -u +%Y-%m-%dT%H%M%SZ)"
+   tmp="$(mktemp)"
+   trap 'rm -f "$tmp"' EXIT
+   docker compose exec -T postgres pg_dump -U postgres -d plott_telemetry --no-owner --no-acl | gzip -9 > "$tmp"
+   rclone copyto "$tmp" "r2:plott-telemetry-backups/daily/plott_telemetry_${stamp}.sql.gz"
+   EOF
+   chmod 700 /opt/plott-telemetry/backup-r2.sh
+   ```
+
+4. Run `crontab -e` and add both jobs. The rollup aggregates completed UTC days and months and purges raw events and batch records beyond the 365-day window. Nothing reports a failed cron job. Create two free checks on a dead man's switch such as [Healthchecks.io](https://healthchecks.io/) and add each ping URL to its line, so a missed or failed run sends you an email.
+
+   ```cron
+   0 2 * * * cd /opt/plott-telemetry && docker compose exec -T api plott-telemetry rollup >> /var/tmp/plott-rollup.log 2>&1 && curl -fsS --retry 3 https://hc-ping.com/ROLLUP_UUID > /dev/null
+   0 3 * * * /opt/plott-telemetry/backup-r2.sh >> /var/tmp/plott-backup.log 2>&1 && curl -fsS --retry 3 https://hc-ping.com/BACKUP_UUID > /dev/null
+   ```
+
+5. Run the rollup and the backup once by hand. The rollup prints JSON counts and must exit with `0`. Then restore the newest dump into a scratch database.
+
+   ```sh
+   cd /opt/plott-telemetry
+   ./backup-r2.sh
+   latest="$(rclone lsf r2:plott-telemetry-backups/daily/ | sort | tail -n 1)"
+   docker compose exec -T postgres createdb -U postgres restore_check
+   rclone cat "r2:plott-telemetry-backups/daily/$latest" | gunzip \
+     | docker compose exec -T postgres psql -U postgres -d restore_check -v ON_ERROR_STOP=1 -q
+   docker compose exec -T postgres dropdb -U postgres restore_check
+   ```
+
+## 9. Protect the API with Cloudflare
+
+The tunnel encrypts traffic between Cloudflare and the VM, so the zone's SSL/TLS mode does not apply to this hostname. Do not change it for the whole zone.
+
+1. Enable **Always Use HTTPS** under **SSL/TLS → Edge Certificates**.
+2. Enable **Normalize incoming URLs** and **Normalize URLs to origin** under URL normalization so the edge rules and origin see the same normalized paths. In Cloudflare's **Security → WAF → Rate limiting rules**, use the rules for your plan below. On Business or an eligible Enterprise plan, create both rules with the Method field. Count by IP and use the **Block** action on every plan. Cloudflare uses the client IP at the edge for these counters. Keep request-level log exports that include client IPs or headers disabled. [Cloudflare URL normalization](https://developers.cloudflare.com/rules/normalization/settings/)
 
    **Ingestion** with an initial threshold of 30 requests per 10 seconds and a 10-second block. Tune for normal batching and shared networks.
 
@@ -79,13 +305,13 @@ Set **Pre-deployment command** to `alembic upgrade head`. Coolify runs this hook
    (url_decode(http.request.uri.path) in {"/v1/events" "/v1/events/"})
    ```
 
-   Only the API hostname serves `/v1/events` in this zone. The ingestion route returns `405` for methods other than `POST`. **Normalize URLs to origin** keeps the edge and origin paths aligned. Free has no second rule for login. Use the randomly generated admin token from step 2 for brute-force protection. Startup validation enforces a minimum of 32 characters.
+   Only the API hostname serves `/v1/events` in this zone. The ingestion route returns `405` for methods other than `POST`. **Normalize URLs to origin** keeps the edge and origin paths aligned. Free has no second rule for login. Use the randomly generated admin token from section 2 for brute-force protection. Startup validation enforces a minimum of 32 characters.
 
    **Pro.** Add `http.host eq "telemetry.plott.dev" and` before the path condition in the Free expression and keep the same ingestion settings. Use the second rule for login. Copy the Business login expression and remove the Method condition. Count 5 requests per minute per IP and set a 5-minute block. The login rule also counts CORS preflight and sign-out requests to that path. [Cloudflare rate limiting availability](https://developers.cloudflare.com/waf/rate-limiting-rules/#availability)
 
-4. Bypass caching for `telemetry.plott.dev` with a Cache Rule. Keep interactive browser challenges off the ingest and MCP endpoints so CLI and agent requests can reach the API.
+3. Bypass caching for `telemetry.plott.dev` with a Cache Rule. Keep interactive browser challenges off the ingest and MCP endpoints so CLI and agent requests can reach the API.
 
-## 5. Deploy the dashboard
+## 10. Deploy the dashboard
 
 In **Workers & Pages**, create a Pages project from the GitHub repository. Use these production build settings. [Pages Git integration](https://developers.cloudflare.com/pages/get-started/git-integration/), [Pages build image](https://developers.cloudflare.com/pages/configuration/build-image/)
 
@@ -101,11 +327,10 @@ In **Workers & Pages**, create a Pages project from the GitHub repository. Use t
 
 After a successful build, attach `stats.plott.dev` in the Pages project's **Custom domains** settings. The dashboard and API must be served over HTTPS on the same site so the dashboard can send the API's `SameSite=Lax` session cookie. `*.pages.dev` preview URLs are cross-site and will not send that cookie to `telemetry.plott.dev`. Log in on the custom domain. The production dashboard origin must exactly match the origin in `CORS_ORIGINS`. [Pages custom domains](https://developers.cloudflare.com/pages/configuration/custom-domains/)
 
-For a single-host Coolify deployment, build `web/Dockerfile` with context `web/`, route the HTTPS domain to nginx port `80`, and keep the default relative API URL. Put web and API on a shared private Docker network with the API resolvable as `api:8000`, as in local Compose. If Coolify assigns a different service DNS name, update the upstream in `web/nginx.conf` before building. Restart nginx after replacement of the API container so it resolves the upstream again. Set `CORS_ORIGINS=[]` for the same-origin dashboard, keep `COOKIE_SECURE=true`, and apply the API cache bypass and rate limits to the shared hostname's API routes.
+## 11. Verify before sending real traffic
 
-## 6. Verify before sending real traffic
-
-- [ ] Run `curl --fail-with-body https://telemetry.plott.dev/healthz` and confirm `{"status":"ok"}`. Confirm that direct requests to the origin IP from outside Cloudflare are blocked.
+- [ ] In the Google Cloud console, confirm the VM is an `e2-micro` in a Free Tier region on the **Standard** network tier, that **VPC network → IP addresses** lists no reserved static IPs, and that the only ingress rule on `plott-vpc` allows port `22` from `35.235.240.0/20`.
+- [ ] Run `curl --fail-with-body https://telemetry.plott.dev/healthz` and confirm `{"status":"ok"}`.
 - [ ] Send a test envelope with synthetic headers and confirm HTTP `204`.
 
   ```sh
@@ -119,17 +344,36 @@ For a single-host Coolify deployment, build `web/Dockerfile` with context `web/`
   EOF
   ```
 
-- [ ] Inspect Traefik, API, PostgreSQL, and nginx logs where applicable. Confirm none contain the synthetic IPs, user agent, actual client IP, or request body. Confirm the API logs the route template, method, status, and duration.
+- [ ] Run `docker compose logs --tail=200` in `/opt/plott-telemetry`. Confirm no log contains the synthetic IPs, the user agent, your actual IP, or the request body. Confirm the API logs the route template, method, status, and duration.
 - [ ] Confirm unauthenticated requests to `/v1/stats/overview` and `/mcp` return `401`. Connect a client to `https://telemetry.plott.dev/mcp` with its Bearer token, list tools, and call `get_overview`.
 - [ ] Log in at `https://stats.plott.dev`. Confirm the test event appears and that refreshing the dashboard preserves the session.
-- [ ] Confirm the rollup schedule is active and the latest database backup can be restored. Keep track of failed task runs and backup age.
+- [ ] Confirm `crontab -l` lists both jobs, both checks are green on the dead man's switch, and the restore in section 8 worked.
 
-## 7. Handle install ID erasure requests
+## 12. Move to a VPS later
 
-Use the install ID supplied by the requester. In the Coolify PostgreSQL terminal, connect to the production database with an authorized operator account.
+The same stack runs on any Linux VPS with Docker. Keep the Cloudflare Tunnel there as well. It needs no origin firewall, origin certificate, or DNS change, because the hostname follows the tunnel token.
+
+1. On the VPS, repeat sections 5 and 7 up to `deploy.sh`, copying `.env`, `compose.yaml`, `deploy.sh`, `backup-r2.sh`, and the `rclone` config from the VM. Start only PostgreSQL with `docker compose up -d --wait postgres`.
+2. On the VM, stop ingestion with `docker compose stop cloudflared api` and run `./backup-r2.sh` to take a final dump. Clients get errors from Cloudflare until step 4. Events sent in that window are lost unless the client retries, so keep it short.
+3. On the VPS, restore that dump into the empty database before any migration runs.
+
+   ```sh
+   rclone cat "r2:plott-telemetry-backups/daily/FINAL_DUMP.sql.gz" | gunzip \
+     | docker compose exec -T postgres psql -U postgres -d plott_telemetry -v ON_ERROR_STOP=1 -q
+   ```
+
+4. Run `./deploy.sh` on the VPS. `cloudflared` connects with the same token, and Cloudflare routes traffic to the new connector. Repeat the checks in section 11 and add the cron jobs from section 8.
+5. Delete the VM and its disk with `gcloud compute instances delete plott-telemetry --zone=us-central1-a`.
+
+If you use a platform such as Coolify instead of plain Compose, restore the dump into its PostgreSQL before the first API deploy, because the deploy runs `alembic upgrade head` and creates the tables. Then point the tunnel route at the API's container name on that platform.
+
+## 13. Handle install ID erasure requests
+
+Use the install ID supplied by the requester. On the VM, open `psql` in the database container.
 
 ```sh
-psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+cd /opt/plott-telemetry
+docker compose exec postgres psql -U postgres -d plott_telemetry
 ```
 
 At the `psql` prompt, enter the 64-character hexadecimal install ID when prompted. The quoted parameter keeps it a SQL string literal.
@@ -146,11 +390,11 @@ COMMIT;
 
 Record completion without adding the install ID to application logs. Rollup tables contain aggregate counts without install IDs. Account for pre-deletion backups in your retention process and reapply erasures after a restoration before reopening access.
 
-## 8. Remove forged telemetry
+## 14. Remove forged telemetry
 
 The ingestion endpoint is public, so anyone can send well-formed events that never happened. A single request can claim up to 200 events of 100,000 calls each. Rate limits bound how many requests arrive, not what each one claims.
 
-Act while the affected days are still inside the 365-day raw window. Rollups for older days cannot be rebuilt. In the Coolify PostgreSQL terminal, look for install IDs with implausible volume.
+Act while the affected days are still inside the 365-day raw window. Rollups for older days cannot be rebuilt. Open `psql` as in section 13 and look for install IDs with implausible volume.
 
 ```sql
 SELECT install_id, sum(count) AS calls, min(received_hour), max(received_hour)
@@ -181,4 +425,4 @@ WHERE (period = 'day' AND period_start BETWEEN :'first_day' AND :'last_day')
 COMMIT;
 ```
 
-Then run `plott-telemetry rollup` in the API terminal. It rebuilds every completed day and month that has no rollup rows from the remaining raw events. If the forged events are spread over many install IDs, delete by `received_hour` range instead. Real events in that range are lost with them.
+Then run `docker compose exec -T api plott-telemetry rollup` in `/opt/plott-telemetry`. It rebuilds every completed day and month that has no rollup rows from the remaining raw events. If the forged events are spread over many install IDs, delete by `received_hour` range instead. Real events in that range are lost with them.

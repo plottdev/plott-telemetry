@@ -92,7 +92,7 @@ Open [http://localhost:8080](http://localhost:8080) and sign in with the token. 
 
 ## Development
 
-`./scripts/check.sh` runs the linters, type checkers, tests, and builds for both workspaces. `./scripts/smoke-docker.sh` runs the end-to-end Docker test. The [deployment guide](docs/deployment.md) covers a production setup with Coolify and Cloudflare.
+`./scripts/check.sh` runs the linters, type checkers, tests, and builds for both workspaces. `./scripts/smoke-docker.sh` runs the end-to-end Docker test. The [deployment guide](docs/deployment.md) covers a production setup on a Google Compute Engine VM behind Cloudflare.
 
 ## License
 
