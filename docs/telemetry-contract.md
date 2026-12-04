@@ -67,7 +67,7 @@ Unknown keys in the envelope, `context`, and individual event objects are **sile
   - `os`: non-empty string in `OS_NAMES`; any other non-empty string normalizes to `"other"`; non-string or empty string fails `400`.
   - `arch`: non-empty string in `ARCH_NAMES`; any other non-empty string normalizes to `"other"`; non-string or empty string fails `400`.
   - `ci`: strict boolean (reject strings/numbers).
-  - `mcpClient`: optional; when omitted or `null`, stored as `NULL`; when a non-empty string in `MCP_CLIENTS`, stored as-is; any other non-empty string normalizes to `"other"`; non-string fails `400`.
+  - `mcpClient`: optional; when omitted or `null`, stored as `NULL`; when a non-empty string in `MCP_CLIENTS`, stored as-is; any other non-empty string normalizes to `"other"`; non-string or empty string fails `400`.
   - `mcpClientVersion`: optional; when a string matching `^\d{1,4}\.\d{1,4}$`, stored as-is; otherwise omitted (`NULL`).
 
 ### Delivery & Deduplication

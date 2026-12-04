@@ -172,7 +172,12 @@ DELETE FROM ingest_batches WHERE session_id IN (
 DELETE FROM raw_events WHERE install_id = lower(:'install_id');
 DELETE FROM daily_usage_rollups WHERE day BETWEEN :'first_day' AND :'last_day';
 DELETE FROM active_rollups
-WHERE period_start BETWEEN date_trunc('month', :'first_day'::date) AND :'last_day';
+WHERE (period = 'day' AND period_start BETWEEN :'first_day' AND :'last_day')
+   OR (
+     period = 'month'
+     AND period_start BETWEEN date_trunc('month', :'first_day'::date)::date
+                          AND date_trunc('month', :'last_day'::date)::date
+   );
 COMMIT;
 ```
 
