@@ -202,7 +202,7 @@ volumes:
 
 PostgreSQL statement and connection logging are off by default. The API image disables Uvicorn access logs and WebSocket handling and emits structured request summaries. `cloudflared` does not log requests at its default level. The API sees `cloudflared` as its peer and never the client IP.
 
-Create `deploy.sh`. It checks out a commit of `main`, the latest one unless you pass a commit SHA. Then it builds the API, applies migrations before the new image takes traffic, and starts the stack.
+Create `deploy.sh`. It checks out a commit of `main`, the latest one unless you pass a commit SHA, and refuses commits that are not on `main`. Then it builds the API, applies migrations before the new image takes traffic, and starts the stack.
 
 ```sh
 cat > deploy.sh <<'EOF'
@@ -210,7 +210,9 @@ cat > deploy.sh <<'EOF'
 set -euo pipefail
 cd /opt/plott-telemetry
 git -C src fetch --quiet origin main
-git -C src checkout --quiet --detach "${1:-origin/main}"
+commit="${1:-origin/main}"
+git -C src merge-base --is-ancestor "$commit" origin/main
+git -C src checkout --quiet --detach "$commit"
 docker compose build api
 docker compose pull cloudflared
 docker compose up -d --wait postgres
@@ -244,7 +246,7 @@ gcloud iam workload-identity-pools providers create-oidc plott-telemetry \
   --location=global --workload-identity-pool=github \
   --issuer-uri=https://token.actions.githubusercontent.com \
   --attribute-mapping=google.subject=assertion.sub,attribute.repository_id=assertion.repository_id \
-  --attribute-condition="assertion.repository_id == '$REPO_ID' && assertion.ref == 'refs/heads/main'"
+  --attribute-condition="assertion.repository_id == '$REPO_ID' && assertion.ref == 'refs/heads/main' && assertion.workflow_ref == '$REPO/.github/workflows/deploy.yml@refs/heads/main'"
 
 gcloud iam service-accounts create github-deploy
 gcloud iam service-accounts add-iam-policy-binding "$SA" \
@@ -261,7 +263,9 @@ gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER --repo "$REPO" --body "$POOL/prov
 gh variable set GCP_PROJECT_ID --repo "$REPO" --body "$PROJECT_ID"
 ```
 
-The provider accepts only tokens from this repository's `main` branch. It matches the numeric repository ID, which cannot be reused if the repository is deleted. Set `GCP_PROJECT_ID` last, because it switches the workflow on. Then start **Actions → Deploy → Run workflow** on `main` and confirm the log ends with the `alembic current` output. A new IAM binding can take a few minutes to apply.
+The provider accepts only tokens issued to `deploy.yml` on this repository's `main` branch, so no other workflow, branch, or fork can impersonate the service account. It matches the numeric repository ID, which cannot be reused if the repository is deleted.
+
+In a public repository, anyone can open a pull request, but none of it reaches the VM. Pull request runs never deploy, because the workflow requires a `push` event, and they cannot get a token, because of the condition above. Only accounts with write access can push to `main` or start the workflow by hand, so keep that list short and require two-factor authentication. Job logs are public. `deploy.sh` prints build, migration, and Compose output but no secrets, so never add commands that print `.env`. Set `GCP_PROJECT_ID` last, because it switches the workflow on. Then start **Actions → Deploy → Run workflow** on `main` and confirm the log ends with the `alembic current` output. A new IAM binding can take a few minutes to apply.
 
 ## 8. Schedule rollups and backups
 

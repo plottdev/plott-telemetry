@@ -33,6 +33,8 @@ jobs:
       - env:
           ZONE: ${{ vars.GCP_ZONE }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
-        run: >-
-          gcloud compute ssh plott-telemetry --zone="$ZONE" --tunnel-through-iap --quiet
-          --command="sudo -H -u \"\$(stat -c %U /opt/plott-telemetry)\" /opt/plott-telemetry/deploy.sh $SHA"
+        # The SHA is interpolated into the remote shell command, so accept only a full commit hash.
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid commit SHA" >&2; exit 1; }
+          gcloud compute ssh plott-telemetry --zone="$ZONE" --tunnel-through-iap --quiet \
+            --command="sudo -H -u \"\$(stat -c %U /opt/plott-telemetry)\" /opt/plott-telemetry/deploy.sh $SHA"
