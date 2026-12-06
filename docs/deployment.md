@@ -505,3 +505,13 @@ COMMIT;
 ```
 
 Then run `docker compose exec -T api plott-telemetry rollup` in `/opt/plott-telemetry`. It rebuilds every completed day and month that has no rollup rows from the remaining raw events. If the forged events are spread over many install IDs, delete by `received_hour` range instead. Real events in that range are lost with them.
+
+Rejected requests from tests or junk traffic inflate the rejection rate in **Ingest Health**. `ingest_rejections` keeps only a count per UTC hour and reason, with no IDs or payloads, and rollups do not read it. Look at the counts and delete the rows for the affected hours. Requests with an empty `events` list count as `invalid_envelope`.
+
+```sql
+SELECT received_hour, reason, count FROM ingest_rejections ORDER BY received_hour DESC LIMIT 20;
+\prompt 'First affected UTC hour (YYYY-MM-DD HH:00): ' first_hour
+\prompt 'Last affected UTC hour (YYYY-MM-DD HH:00): ' last_hour
+DELETE FROM ingest_rejections
+WHERE received_hour BETWEEN (:'first_hour' || '+00')::timestamptz AND (:'last_hour' || '+00')::timestamptz;
+```
