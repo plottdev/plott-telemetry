@@ -1,6 +1,6 @@
 # Deploy Plott Telemetry
 
-This guide runs the backend on a single Google Compute Engine `e2-micro` VM with Docker Compose: PostgreSQL 17, the API, and `cloudflared`. The VM has no public HTTP ports. A Cloudflare Tunnel exposes the API at `https://telemetry.plott.dev` behind Cloudflare's WAF and rate limiting. Cloudflare Pages serves the dashboard at `https://stats.plott.dev`, and Cloudflare R2 stores daily database dumps. Substitute your own hostnames consistently if you use another domain.
+This guide runs the backend on a single Google Compute Engine `e2-micro` VM with Docker Compose: PostgreSQL 17, the API, and `cloudflared`. The VM has no public HTTP ports. A Cloudflare Tunnel exposes the API at `https://telemetry.plott.dev` behind Cloudflare's WAF and rate limiting. Cloudflare Workers serves the static dashboard at `https://stats.plott.dev`, and Cloudflare R2 stores daily database dumps. Substitute your own hostnames consistently if you use another domain.
 
 ## Cost
 
@@ -10,7 +10,7 @@ This guide runs the backend on a single Google Compute Engine `e2-micro` VM with
 | 20 GB `pd-balanced` boot disk | about $2 | The Free Tier covers only 30 GB of `pd-standard`, which gets 0.75 read IOPS per GiB (about 22 IOPS at 30 GB). That is too slow for PostgreSQL and swap. `pd-balanced` gets a 3,000 IOPS baseline at any size. [Disk performance](https://cloud.google.com/compute/docs/disks/performance) |
 | Ephemeral external IPv4 | $0 to about $3.65 | The VM needs it for outbound traffic. The Free Tier list does not mention external IPs, so check **Billing → Reports** after the first days. Never reserve a static IP. |
 | Internet egress on Standard Network Tier | $0 | Standard Tier includes 200 GiB of free egress per month. [Network Service Tiers pricing](https://cloud.google.com/network-tiers/pricing) |
-| Cloudflare DNS, Tunnel, WAF, Pages, R2 | $0 | R2 Standard includes 10 GB-month of free storage. [R2 pricing](https://developers.cloudflare.com/r2/pricing/) |
+| Cloudflare DNS, Tunnel, WAF, Workers, R2 | $0 | R2 Standard includes 10 GB-month of free storage. [R2 pricing](https://developers.cloudflare.com/r2/pricing/) |
 
 The total stays under $6 per month. A Google AI Pro subscription includes a $10 monthly Google Cloud credit through the [Google Developer Program](https://developers.google.com/program), which covers it.
 
@@ -181,6 +181,9 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    # The e2-micro CPU can take over a minute to start the API right after a build.
+    healthcheck:
+      start_period: 120s
     mem_limit: 320m
     logging: *logging
 
@@ -270,7 +273,7 @@ In a public repository, anyone can open a pull request, but none of it reaches t
 ## 8. Schedule rollups and backups
 
 1. In Cloudflare R2, create a private Standard bucket named `plott-telemetry-backups`. Add a lifecycle rule that deletes objects after 30 days, or your own retention period. Issue an API token scoped to that bucket with object read and write access.
-2. Configure `rclone` on the VM and check it with `rclone ls r2:plott-telemetry-backups`. A bucket-scoped token cannot list or create buckets, so `no_check_bucket` skips that check. [R2 with rclone](https://developers.cloudflare.com/r2/examples/rclone/)
+2. Configure `rclone` on the VM and check it with `rclone ls r2:plott-telemetry-backups`. A bucket-scoped token cannot list or create buckets, so `no_check_bucket` skips that check. Debian's `rclone` 1.60 verifies each upload with a versioned `HEAD` request that R2 rejects with `501 Not Implemented`, so `no_head` relies on the upload's own MD5 check instead. [R2 with rclone](https://developers.cloudflare.com/r2/examples/rclone/)
 
    ```sh
    mkdir -p ~/.config/rclone
@@ -284,6 +287,7 @@ In a public repository, anyone can open a pull request, but none of it reaches t
    endpoint = https://REPLACE_WITH_ACCOUNT_ID.r2.cloudflarestorage.com
    acl = private
    no_check_bucket = true
+   no_head = true
    EOF
    ```
 
@@ -357,19 +361,22 @@ The tunnel encrypts traffic between Cloudflare and the VM, so the zone's SSL/TLS
 
 ## 10. Deploy the dashboard
 
-In **Workers & Pages**, create a Pages project from the GitHub repository. Use these production build settings. [Pages Git integration](https://developers.cloudflare.com/pages/get-started/git-integration/), [Pages build image](https://developers.cloudflare.com/pages/configuration/build-image/)
+The dashboard is a static site served by Cloudflare Workers Static Assets, configured in `web/wrangler.jsonc`. Its `single-page-application` fallback serves `index.html` for dashboard routes, and `web/public/_headers` sets the security headers. [Static Assets](https://developers.cloudflare.com/workers/static-assets/)
+
+In **Workers & Pages → Create application**, import the GitHub repository. Give the GitHub app access to this repository only. Use these settings.
 
 | Setting | Value |
 | --- | --- |
-| Production branch | `main` |
-| Root directory | `web` |
+| Project name | `plott-telemetry-web`, matching `name` in `web/wrangler.jsonc` |
 | Build command | `pnpm build` |
-| Build output directory | `dist` |
-| `NODE_VERSION` | `24` |
-| `PNPM_VERSION` | `11.24.0`, matching `web/package.json` |
-| `VITE_API_BASE_URL` | `https://telemetry.plott.dev` |
+| Deploy command | `npx wrangler deploy` |
+| Path (advanced) | `/web` |
+| Preview builds | Off |
+| Build variable `NODE_VERSION` | `24` |
+| Build variable `PNPM_VERSION` | `11.24.0`, matching `web/package.json` |
+| Build variable `VITE_API_BASE_URL` | `https://telemetry.plott.dev` |
 
-After a successful build, attach `stats.plott.dev` in the Pages project's **Custom domains** settings. The dashboard and API must be served over HTTPS on the same site so the dashboard can send the API's `SameSite=Lax` session cookie. `*.pages.dev` preview URLs are cross-site and will not send that cookie to `telemetry.plott.dev`. Log in on the custom domain. The production dashboard origin must exactly match the origin in `CORS_ORIGINS`. [Pages custom domains](https://developers.cloudflare.com/pages/configuration/custom-domains/)
+Preview builds would get their own URLs, where the dashboard cannot log in. After a successful build, attach `stats.plott.dev` under the Worker's **Settings → Domains & Routes → Add → Custom domain**. The dashboard and API must be served over HTTPS on the same site so the dashboard can send the API's `SameSite=Lax` session cookie. `*.workers.dev` URLs are cross-site and will not send that cookie to `telemetry.plott.dev`. Log in on the custom domain. The production dashboard origin must exactly match the origin in `CORS_ORIGINS`. [Workers custom domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
 
 ## 11. Verify before sending real traffic
 
