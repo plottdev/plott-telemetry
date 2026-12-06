@@ -376,7 +376,7 @@ In **Workers & Pages → Create application**, import the GitHub repository. Giv
 | Build variable `PNPM_VERSION` | `11.24.0`, matching `web/package.json` |
 | Build variable `VITE_API_BASE_URL` | `https://telemetry.plott.dev` |
 
-Preview builds would get their own URLs, where the dashboard cannot log in. After a successful build, attach `stats.plott.dev` under the Worker's **Settings → Domains & Routes → Add → Custom domain**. The dashboard and API must be served over HTTPS on the same site so the dashboard can send the API's `SameSite=Lax` session cookie. `*.workers.dev` URLs are cross-site and will not send that cookie to `telemetry.plott.dev`. Log in on the custom domain. The production dashboard origin must exactly match the origin in `CORS_ORIGINS`. [Workers custom domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
+`workers_dev` and `preview_urls` are off in `web/wrangler.jsonc`, so `stats.plott.dev` is the only address. The dashboard cannot log in on `*.workers.dev` URLs anyway. After a successful build, attach `stats.plott.dev` under the Worker's **Settings → Domains & Routes → Add → Custom domain**. The dashboard and API must be served over HTTPS on the same site so the dashboard can send the API's `SameSite=Lax` session cookie. `*.workers.dev` URLs are cross-site and will not send that cookie to `telemetry.plott.dev`. Log in on the custom domain. The production dashboard origin must exactly match the origin in `CORS_ORIGINS`. [Workers custom domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
 
 ## 11. Verify before sending real traffic
 
