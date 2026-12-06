@@ -30,7 +30,7 @@ Every change must be **the smallest complete change that fully solves the task**
   - OpenAPI-generated TypeScript types (`openapi-typescript` + `openapi-fetch`) kept in sync with `api/` OpenAPI output (`src/api/generated.ts` excluded from Biome).
   - Tailwind CSS + minimal UI primitives + Observable Plot (`@observablehq/plot`), imported only inside `src/components/charts/` so the chart style stays consistent and the library replaceable.
 - `scripts/` — verification and smoke test scripts (`check.sh`, `sync-openapi.sh`, `smoke-docker.sh`).
-- `docs/` — contract (`telemetry-contract.md`) and production deployment guide (`deployment.md`: Compute Engine `e2-micro` + Docker Compose + Cloudflare Tunnel + R2 backups).
+- `docs/` — contract (`telemetry-contract.md`), MCP server guide (`mcp.md`), and production deployment guide (`deployment.md`: Compute Engine `e2-micro` + Docker Compose + Cloudflare Tunnel + R2 backups).
 
 ## Privacy & Security Invariants
 

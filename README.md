@@ -29,6 +29,8 @@ The analytics are available as six read-only MCP tools at `/mcp`, over stateless
 
 Every tool returns typed, structured data, so `/mcp` works for a quick question in an editor and as a building block for automation. You can ask Claude or Codex which MCP clients people are on without opening the dashboard. The same tools can feed a background agent: a scheduled job that posts a weekly adoption summary to a team channel, or a release check that compares `get_mcp_tool_health` before and after a version ships and opens an issue when failure rates climb.
 
+The [MCP guide](docs/mcp.md) covers how the server works, what each tool returns, and how to connect Claude Code, Cursor, or Hermes Agent.
+
 ## Dashboard
 
 Five pages read from authenticated `GET /v1/stats/*` endpoints, each filtered by a period kept in the URL:
@@ -88,7 +90,7 @@ docker compose exec api alembic upgrade head
 docker compose exec api plott-telemetry seed
 ```
 
-Open [http://localhost:8080](http://localhost:8080) and sign in with the token. To try the MCP tools, point a client at `http://localhost:8000/mcp` with the same token as a Bearer header.
+Open [http://localhost:8080](http://localhost:8080) and sign in with the token. To try the MCP tools, point a client at `http://localhost:8000/mcp` with the same token as a Bearer header, as the [MCP guide](docs/mcp.md) shows.
 
 ## Development
 
