@@ -27,19 +27,14 @@ git push -u origin main
 
 In GitHub Actions, confirm that the `api`, `web`, and `docker` jobs pass for the pushed commit before deploying.
 
-## 2. Create the production secrets
+## 2. Keep the production secrets
 
-```sh
-openssl rand -hex 32   # ADMIN_API_TOKEN
-openssl rand -hex 24   # POSTGRES_PASSWORD
-```
-
-Save both in a password manager. Hex keeps the password safe inside `DATABASE_URL` without percent-encoding. The admin token signs dashboard sessions and authenticates REST and MCP clients. To rotate it, change `ADMIN_API_TOKEN` in `/opt/plott-telemetry/.env` and run `docker compose up -d api`. Rotation invalidates all browser sessions and old Bearer credentials. Update client credentials and sign back in afterward.
+Section 7 generates `ADMIN_API_TOKEN` and `POSTGRES_PASSWORD` on the VM with `openssl rand -hex`, and sections 6 and 8 add the tunnel token and the R2 keys. Copy each into a password manager vault for this deployment, which becomes the source to rebuild the VM from. Hex keeps the password safe inside `DATABASE_URL` without percent-encoding. The admin token signs dashboard sessions and authenticates REST and MCP clients. To rotate it, change `ADMIN_API_TOKEN` in `/opt/plott-telemetry/.env` and run `docker compose up -d api`. Rotation invalidates all browser sessions and old Bearer credentials. Update client credentials and sign back in afterward.
 
 ## 3. Set up billing
 
 1. If you have Google AI Pro, activate its benefits in the [Google Developer Program](https://developers.google.com/program) with the same Google account and link the monthly credit to your Cloud Billing account. Confirm it appears under **Billing → Credits**. Each monthly credit expires 12 months after it is issued.
-2. Under **Billing → Budgets & alerts**, create a $10 monthly budget with email alerts at 50% and 90%. Budgets only alert and do not stop spending, and the first alert can take several hours. [Budgets](https://cloud.google.com/billing/docs/how-to/budgets)
+2. Under **Billing → Budgets & alerts**, create an **Alerts only** monthly budget equal to the credit, in your billing account's currency. Spend cap budgets do not cover Compute Engine. In its scope, clear **Promotional credits** and **Subscription credits** so the budget tracks spend before the credit, and keep **Free tier credits** selected so the free VM does not count. Add alerts at 50% and 90% of actual spend and at 100% of forecasted spend. Budgets only alert, and the first alert can take several hours. [Budgets](https://cloud.google.com/billing/docs/how-to/budgets)
 
 ## 4. Create the VM
 
@@ -50,9 +45,12 @@ gcloud config set project YOUR_PROJECT_ID
 gcloud services enable compute.googleapis.com iap.googleapis.com
 ```
 
-Create a dedicated network. The `default` network ships with a rule that opens SSH to `0.0.0.0/0`. A new network denies all ingress except what you allow, and here that is SSH from the IAP range only. [IAP TCP forwarding](https://cloud.google.com/iap/docs/using-tcp-forwarding)
+Create a dedicated network. Enabling Compute Engine creates a `default` network with rules that open SSH and RDP to `0.0.0.0/0`, so delete it. A new network denies all ingress except what you allow, and here that is SSH from the IAP range only. [IAP TCP forwarding](https://cloud.google.com/iap/docs/using-tcp-forwarding)
 
 ```sh
+gcloud compute firewall-rules delete default-allow-icmp \
+  default-allow-internal default-allow-rdp default-allow-ssh
+gcloud compute networks delete default
 gcloud compute networks create plott-vpc --subnet-mode=auto
 gcloud compute firewall-rules create plott-allow-iap-ssh \
   --network=plott-vpc --direction=INGRESS --action=ALLOW --rules=tcp:22 \
@@ -80,6 +78,10 @@ Connect over IAP. Project owners already have the roles it needs. Other operator
 gcloud compute ssh plott-telemetry --zone=us-central1-a --tunnel-through-iap
 ```
 
+Run interactive SSH sessions in a regular terminal. Commands pasted from a narrow window can arrive with line breaks inside long lines, so the commands below keep lines short, and section 7 copies multi-line files with `gcloud compute scp` instead.
+
+Lower the Compute Engine quotas to what the VM uses, so neither a mistake nor a stolen account can create larger machines. In **IAM & Admin → Quotas & System Limits**, set **CPUs (all regions)** to its current usage (`1` for one `e2-micro`), check that **GPUs (all regions)** is `0`, and set **Persistent Disk SSD (GB)** in the VM's region to `30`. Decreases apply at once. Raise them again before resizing the VM.
+
 ## 5. Prepare the VM
 
 Run these commands inside the SSH session. Google's Debian images already install security updates daily with `unattended-upgrades`. [Debian image configuration](https://cloud.google.com/compute/docs/images/os-details)
@@ -105,19 +107,35 @@ sudo apt-get install -y ca-certificates curl git rclone
 sudo install -m 0755 -d /etc/apt/keyrings
 sudo curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
 sudo chmod a+r /etc/apt/keyrings/docker.asc
-echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
-  | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+ARCH="$(dpkg --print-architecture)"
+. /etc/os-release
+KEY=/etc/apt/keyrings/docker.asc
+URL=https://download.docker.com/linux/debian
+LINE="deb [arch=$ARCH signed-by=$KEY] $URL $VERSION_CODENAME stable"
+echo "$LINE" | sudo tee /etc/apt/sources.list.d/docker.list
 sudo apt-get update
-sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo apt-get install -y docker-ce docker-ce-cli \
+  containerd.io docker-buildx-plugin \
+  docker-compose-plugin
 sudo gpasswd -a "$USER" docker
 ```
 
-OS Login users are not listed in `/etc/passwd`, so use `gpasswd` instead of `usermod` to join the `docker` group. Reconnect over SSH for the group to take effect.
+The `tee` prints one line ending in `trixie stable`. OS Login users are not listed in `/etc/passwd`, so use `gpasswd` instead of `usermod` to join the `docker` group. Reconnect over SSH for the group to take effect, and check with `docker run --rm hello-world`.
 
 ## 6. Create the Cloudflare Tunnel
 
-1. In **Cloudflare Zero Trust → Networks → Tunnels**, create a **Cloudflared** tunnel named `plott-telemetry` and copy its token. [Create a remote tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/get-started/create-remote-tunnel/)
-2. Add a published application route with hostname `telemetry.plott.dev`, service type `HTTP`, and URL `api:8000`, which is the API's name on the Compose network. Cloudflare creates the proxied DNS record.
+1. In **Cloudflare Zero Trust → Networks → Tunnels**, create a **Cloudflared** tunnel named `plott-telemetry`. Choose **Docker** as the environment and copy the token after `--token`. [Create a remote tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/get-started/create-remote-tunnel/)
+2. The dashboard waits for a first connection before it continues. Run the connector once on the VM, paste the token at the silent `read` prompt, and stop it with Ctrl+C after the dashboard shows it connected. `-e TUNNEL_TOKEN` passes the variable without putting the token on the command line or in the shell history.
+
+   ```sh
+   read -rs TUNNEL_TOKEN
+   export TUNNEL_TOKEN
+   docker run --rm -e TUNNEL_TOKEN \
+     cloudflare/cloudflared:latest \
+     tunnel --no-autoupdate run
+   ```
+
+3. In the tunnel's **Routes** tab, add a **Published application** with hostname `telemetry.plott.dev` and service URL `http://api:8000`, which is the API's name on the Compose network. Pick the domain from the zone list. Cloudflare creates the proxied DNS record. A wildcard DNS record in the zone does not interfere, because the specific record wins.
 
 ## 7. Deploy the stack
 
@@ -130,19 +148,32 @@ cd /opt/plott-telemetry
 git clone https://github.com/YOUR_ORG/plott-telemetry.git src
 ```
 
-Create `.env` with owner-only permissions. Enter `CORS_ORIGINS` as the literal JSON list shown. A bare URL fails settings validation at startup.
+Create `.env` with owner-only permissions. The secrets are generated on the VM and never leave it except into your password manager. At the silent `read` prompt, paste the tunnel token. Enter `CORS_ORIGINS` as the literal JSON list shown. A bare URL fails settings validation at startup.
 
 ```sh
 umask 077
-cat > .env <<'EOF'
-POSTGRES_PASSWORD=REPLACE_WITH_POSTGRES_PASSWORD
-ADMIN_API_TOKEN=REPLACE_WITH_ADMIN_API_TOKEN
-TUNNEL_TOKEN=REPLACE_WITH_TUNNEL_TOKEN
-CORS_ORIGINS=["https://stats.plott.dev"]
-EOF
+PG="$(openssl rand -hex 24)"
+ADMIN="$(openssl rand -hex 32)"
+echo "POSTGRES_PASSWORD=$PG" > .env
+echo "ADMIN_API_TOKEN=$ADMIN" >> .env
+echo 'CORS_ORIGINS=["https://stats.plott.dev"]' >> .env
+read -rs TUNNEL_TOKEN
+echo "TUNNEL_TOKEN=$TUNNEL_TOKEN" >> .env
+unset PG ADMIN TUNNEL_TOKEN
+grep ADMIN_API_TOKEN .env
 ```
 
-Create `compose.yaml`. It publishes no host ports, sizes PostgreSQL for 1 GiB of RAM, and rotates container logs so they cannot fill the disk.
+Save the printed admin token, and the rest of `.env` if you like, in your password manager.
+
+Write `compose.yaml` and `deploy.sh` below on your own machine and copy them to the VM, then make the script executable on the VM with `chmod 700 /opt/plott-telemetry/deploy.sh`.
+
+```sh
+gcloud compute scp compose.yaml deploy.sh \
+  plott-telemetry:/opt/plott-telemetry/ \
+  --zone=us-central1-a --tunnel-through-iap
+```
+
+`compose.yaml` publishes no host ports, sizes PostgreSQL for 1 GiB of RAM, and rotates container logs so they cannot fill the disk.
 
 ```yaml
 x-logging: &logging
@@ -203,12 +234,11 @@ volumes:
   pgdata:
 ```
 
-PostgreSQL statement and connection logging are off by default. The API image disables Uvicorn access logs and WebSocket handling and emits structured request summaries. `cloudflared` does not log requests at its default level. The API sees `cloudflared` as its peer and never the client IP.
+PostgreSQL statement and connection logging are off by default. The API image disables Uvicorn access logs and WebSocket handling and emits structured request summaries. `cloudflared` does not log requests at its default level. Cloudflare always forwards the visitor IP in `X-Forwarded-For` (section 9), but the API reads no request header except `Content-Type` and never logs or stores the IP.
 
-Create `deploy.sh`. It checks out a commit of `main`, the latest one unless you pass a commit SHA, and refuses commits that are not on `main`. Then it builds the API, applies migrations before the new image takes traffic, and starts the stack.
+`deploy.sh` checks out a commit of `main`, the latest one unless you pass a commit SHA, and refuses commits that are not on `main`. Then it builds the API, applies migrations before the new image takes traffic, and starts the stack.
 
 ```sh
-cat > deploy.sh <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 cd /opt/plott-telemetry
@@ -222,12 +252,9 @@ docker compose up -d --wait postgres
 docker compose run --rm api alembic upgrade head
 docker compose up -d --wait
 docker compose run --rm api alembic current
-EOF
-chmod 700 deploy.sh
-./deploy.sh
 ```
 
-Run `./deploy.sh` again for each release, or let GitHub Actions run it as described below. Keep migrations compatible with the previous image, because the old container serves traffic while they run. Confirm the tunnel shows **Healthy** in Cloudflare Zero Trust.
+Copy both files as shown above and run `./deploy.sh` in `/opt/plott-telemetry`. The first build takes a few minutes and ends with the Alembic revision marked `(head)`. Run `./deploy.sh` again for each release, or let GitHub Actions run it as described below. Keep migrations compatible with the previous image, because the old container serves traffic while they run. Confirm the tunnel shows **Healthy** in Cloudflare Zero Trust.
 
 ### Deploy from GitHub Actions
 
@@ -272,29 +299,27 @@ In a public repository, anyone can open a pull request, but none of it reaches t
 
 ## 8. Schedule rollups and backups
 
-1. In Cloudflare R2, create a private Standard bucket named `plott-telemetry-backups`. Add a lifecycle rule that deletes objects after 30 days, or your own retention period. Issue an API token scoped to that bucket with object read and write access.
-2. Configure `rclone` on the VM and check it with `rclone ls r2:plott-telemetry-backups`. A bucket-scoped token cannot list or create buckets, so `no_check_bucket` skips that check. Debian's `rclone` 1.60 verifies each upload with a versioned `HEAD` request that R2 rejects with `501 Not Implemented`, so `no_head` relies on the upload's own MD5 check instead. [R2 with rclone](https://developers.cloudflare.com/r2/examples/rclone/)
+1. In Cloudflare R2, create a private Standard bucket named `plott-telemetry-backups`. Add a lifecycle rule that deletes objects after 30 days, or your own retention period. Under **R2 → Manage API tokens** (`https://dash.cloudflare.com/?to=/:account/r2/api-tokens`), create a token with **Object Read & Write** on that bucket only and no IP filter, because the VM's IP is ephemeral. Save the Access Key ID, the Secret Access Key, and the S3 endpoint. `rclone` uses only these, not the token value.
+2. Configure `rclone` on the VM. Paste the access key, the secret, and the endpoint at the three `read` prompts. A bucket-scoped token cannot list or create buckets, so `no_check_bucket` skips that check. Debian's `rclone` 1.60 verifies each upload with a versioned `HEAD` request that R2 rejects with `501 Not Implemented`, so `no_head` relies on the upload's own MD5 check instead. The final listing prints nothing for an empty bucket and fails if a value is wrong. [R2 with rclone](https://developers.cloudflare.com/r2/examples/rclone/)
 
    ```sh
-   mkdir -p ~/.config/rclone
-   umask 077
-   cat > ~/.config/rclone/rclone.conf <<'EOF'
-   [r2]
-   type = s3
-   provider = Cloudflare
-   access_key_id = REPLACE_WITH_ACCESS_KEY_ID
-   secret_access_key = REPLACE_WITH_SECRET_ACCESS_KEY
-   endpoint = https://REPLACE_WITH_ACCOUNT_ID.r2.cloudflarestorage.com
-   acl = private
-   no_check_bucket = true
-   no_head = true
-   EOF
+   read -rs AK
+   read -rs SK
+   read -r EP
+   rclone config create r2 s3 \
+     provider Cloudflare \
+     access_key_id "$AK" \
+     secret_access_key "$SK" \
+     endpoint "$EP" \
+     acl private no_check_bucket true \
+     no_head true > /dev/null
+   unset AK SK EP
+   rclone ls r2:plott-telemetry-backups
    ```
 
-3. Create `backup-r2.sh`.
+3. Write `backup-r2.sh` on your machine, copy it to `/opt/plott-telemetry/` with `gcloud compute scp` as in section 7, and run `chmod 700 /opt/plott-telemetry/backup-r2.sh` on the VM.
 
    ```sh
-   cat > /opt/plott-telemetry/backup-r2.sh <<'EOF'
    #!/usr/bin/env bash
    set -euo pipefail
    cd /opt/plott-telemetry
@@ -303,11 +328,9 @@ In a public repository, anyone can open a pull request, but none of it reaches t
    trap 'rm -f "$tmp"' EXIT
    docker compose exec -T postgres pg_dump -U postgres -d plott_telemetry --no-owner --no-acl | gzip -9 > "$tmp"
    rclone copyto "$tmp" "r2:plott-telemetry-backups/daily/plott_telemetry_${stamp}.sql.gz"
-   EOF
-   chmod 700 /opt/plott-telemetry/backup-r2.sh
    ```
 
-4. Run `crontab -e` and add both jobs. The rollup aggregates completed UTC days and months and purges raw events and batch records beyond the 365-day window. Nothing reports a failed cron job. Create two free checks on a dead man's switch such as [Healthchecks.io](https://healthchecks.io/) and add each ping URL to its line, so a missed or failed run sends you an email.
+4. Install both jobs in your crontab on the VM. The rollup aggregates completed UTC days and months and purges raw events and batch records beyond the 365-day window. Nothing reports a failed cron job. Create two free checks on a dead man's switch such as [Healthchecks.io](https://healthchecks.io/), with cron schedules `0 2 * * *` and `0 3 * * *` in UTC and a one-hour grace time, and put each ping URL on its line, so a missed or failed run sends you an email. Long lines break when pasted into `crontab -e`, so save these two lines in a file on your machine, copy it to the VM with `gcloud compute scp`, and install it with `crontab FILE`.
 
    ```cron
    0 2 * * * cd /opt/plott-telemetry && docker compose exec -T api plott-telemetry rollup >> /var/tmp/plott-rollup.log 2>&1 && curl -fsS --retry 3 https://hc-ping.com/ROLLUP_UUID > /dev/null
@@ -319,11 +342,16 @@ In a public repository, anyone can open a pull request, but none of it reaches t
    ```sh
    cd /opt/plott-telemetry
    ./backup-r2.sh
-   latest="$(rclone lsf r2:plott-telemetry-backups/daily/ | sort | tail -n 1)"
-   docker compose exec -T postgres createdb -U postgres restore_check
-   rclone cat "r2:plott-telemetry-backups/daily/$latest" | gunzip \
-     | docker compose exec -T postgres psql -U postgres -d restore_check -v ON_ERROR_STOP=1 -q
-   docker compose exec -T postgres dropdb -U postgres restore_check
+   B=r2:plott-telemetry-backups/daily
+   latest="$(rclone lsf "$B/" | sort | tail -n 1)"
+   docker compose exec -T postgres \
+     createdb -U postgres restore_check
+   rclone cat "$B/$latest" | gunzip \
+     | docker compose exec -T postgres \
+     psql -U postgres -d restore_check -q \
+     -v ON_ERROR_STOP=1
+   docker compose exec -T postgres \
+     dropdb -U postgres restore_check
    ```
 
 ## 9. Protect the API with Cloudflare
@@ -353,11 +381,12 @@ The tunnel encrypts traffic between Cloudflare and the VM, so the zone's SSL/TLS
    (url_decode(http.request.uri.path) in {"/v1/events" "/v1/events/"})
    ```
 
-   Only the API hostname serves `/v1/events` in this zone. The ingestion route returns `405` for methods other than `POST`. **Normalize URLs to origin** keeps the edge and origin paths aligned. Free has no second rule for login. Use the randomly generated admin token from section 2 for brute-force protection. Startup validation enforces a minimum of 32 characters.
+   Enter the expression with **Edit expression** and save it without switching back to the expression builder, which cannot represent `url_decode()` and discards the expression. The rule counts every method on the path. Only the API hostname serves `/v1/events` in this zone. The ingestion route returns `405` for methods other than `POST`. **Normalize URLs to origin** keeps the edge and origin paths aligned. Free has no second rule for login. Use the randomly generated admin token from section 2 for brute-force protection. Startup validation enforces a minimum of 32 characters.
 
    **Pro.** Add `http.host eq "telemetry.plott.dev" and` before the path condition in the Free expression and keep the same ingestion settings. Use the second rule for login. Copy the Business login expression and remove the Method condition. Count 5 requests per minute per IP and set a 5-minute block. The login rule also counts CORS preflight and sign-out requests to that path. [Cloudflare rate limiting availability](https://developers.cloudflare.com/waf/rate-limiting-rules/#availability)
 
-3. Bypass caching for `telemetry.plott.dev` with a Cache Rule. Keep interactive browser challenges off the ingest and MCP endpoints so CLI and agent requests can reach the API.
+3. Bypass caching for `telemetry.plott.dev` with a Cache Rule. Keep **Bot Fight Mode** off and add no challenge rules for this hostname, so CLI and agent requests can reach the API.
+4. Under **Rules → Settings → Managed Transforms**, enable **Remove visitor IP headers** and keep **Add visitor location headers** off. It strips `CF-Connecting-IP` before requests reach the VM. Cloudflare's proxy re-adds `X-Forwarded-For` with the visitor IP after every rule phase, and no rule or Managed Transform can remove it, so do not add a Transform Rule for it. The API never reads, logs, or stores that header. The zone-level `CF-IPCountry` header also reaches the VM and is ignored. [Request header modification](https://developers.cloudflare.com/rules/transform/request-header-modification/)
 
 ## 10. Deploy the dashboard
 
@@ -382,13 +411,12 @@ In **Workers & Pages → Create application**, import the GitHub repository. Giv
 
 - [ ] In the Google Cloud console, confirm the VM is an `e2-micro` in a Free Tier region on the **Standard** network tier, that **VPC network → IP addresses** lists no reserved static IPs, and that the only ingress rule on `plott-vpc` allows port `22` from `35.235.240.0/20`.
 - [ ] Run `curl --fail-with-body https://telemetry.plott.dev/healthz` and confirm `{"status":"ok"}`.
-- [ ] Send a test envelope with synthetic headers and confirm HTTP `204`.
+- [ ] Send a test envelope with synthetic headers and confirm HTTP `204`. Do not add a `CF-Connecting-IP` header. Cloudflare rejects client-supplied values with `403` and error `1000`.
 
   ```sh
   curl --silent --show-error --write-out '%{http_code}\n' \
     -H 'Content-Type: application/json' \
     -H 'X-Forwarded-For: 203.0.113.42' \
-    -H 'CF-Connecting-IP: 198.51.100.7' \
     -H 'User-Agent: SecretTestAgent/9.9' \
     --data-binary @- https://telemetry.plott.dev/v1/events <<EOF
   {"schema":1,"installId":"$(openssl rand -hex 32)","sessionId":"$(openssl rand -hex 32)","context":{"plott":"1.0.0","node":"24.22","os":"linux","arch":"x64","ci":false},"events":[{"type":"session.start","surface":"cli"}]}
@@ -397,7 +425,7 @@ In **Workers & Pages → Create application**, import the GitHub repository. Giv
 
 - [ ] Run `docker compose logs --tail=200` in `/opt/plott-telemetry`. Confirm no log contains the synthetic IPs, the user agent, your actual IP, or the request body. Confirm the API logs the route template, method, status, and duration.
 - [ ] Confirm unauthenticated requests to `/v1/stats/overview` and `/mcp` return `401`. Connect a client to `https://telemetry.plott.dev/mcp` with its Bearer token, list tools, and call `get_overview`.
-- [ ] Log in at `https://stats.plott.dev`. Confirm the test event appears and that refreshing the dashboard preserves the session.
+- [ ] Log in at `https://stats.plott.dev`. Confirm the test event appears and that refreshing the dashboard preserves the session. Then erase the test install ID with section 13.
 - [ ] Confirm `crontab -l` lists both jobs, both checks are green on the dead man's switch, and the restore in section 8 worked.
 
 ## 12. Move to a VPS later
@@ -439,7 +467,7 @@ DELETE FROM raw_events WHERE install_id = lower(:'install_id');
 COMMIT;
 ```
 
-Record completion without adding the install ID to application logs. Rollup tables contain aggregate counts without install IDs. Account for pre-deletion backups in your retention process and reapply erasures after a restoration before reopening access.
+Each `DELETE` reports the rows it removed. The first one removes nothing for batches sent without `batchId`. `psql` runs a statement only at its `;`, so if the prompt shows `-#` after a bad paste, type `\r` to clear the buffer. Record completion without adding the install ID to application logs. Rollup tables contain aggregate counts without install IDs. Account for pre-deletion backups in your retention process and reapply erasures after a restoration before reopening access.
 
 ## 14. Remove forged telemetry
 
