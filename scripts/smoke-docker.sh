@@ -97,6 +97,7 @@ from mcp.client.streamable_http import streamable_http_client
 token = os.environ["ADMIN_API_TOKEN"]
 auth = {"Authorization": f"Bearer {token}"}
 expected = {
+    "installs": 1,
     "active_installs": 1,
     "sessions": 1,
     "active_sessions": 1,
