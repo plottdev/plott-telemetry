@@ -90,7 +90,7 @@ Hermes resolves the reference when it connects and refuses to connect if the var
 
 ### Claude Desktop and claude.ai
 
-Their custom connectors authenticate with OAuth and do not accept a fixed `Authorization` header, which is all this server supports. Use one of the clients above.
+Add a custom connector with the URL `https://telemetry.plott.dev/mcp`. For authentication, send the token in the `Authorization` header: choose the Bearer option, which adds the `Bearer` prefix, or type `Bearer <token>` in full when the header is sent as entered. Authentication settings cannot be changed after the connector is saved, so remove and add it again after a token rotation. On Team and Enterprise plans everyone in the organization shares the connector's credential. [Claude connector docs](https://claude.com/docs/connectors/custom/add-unlisted)
 
 ## Call it without a client
 
