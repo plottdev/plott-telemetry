@@ -30,6 +30,7 @@ type StatsResponses = {
 };
 
 const zero: Schema["UsageTotals"] = {
+  installs: 0,
   active_installs: 0,
   sessions: 0,
   active_sessions: 0,
@@ -54,6 +55,7 @@ const emptyStats: StatsResponses = {
     daily: [
       {
         day,
+        installs: 0,
         active_installs: 0,
         sessions: 0,
         active_sessions: 0,
@@ -83,6 +85,7 @@ const bucket = { unique_installs: 12, event_count: 63 };
 const populatedStats: StatsResponses = {
   "/v1/stats/overview": {
     current: {
+      installs: 15,
       active_installs: 12,
       sessions: 16,
       active_sessions: 11,
@@ -92,6 +95,7 @@ const populatedStats: StatsResponses = {
       mcp_error_rate: 0.1,
     },
     previous: {
+      installs: 10,
       active_installs: 9,
       sessions: 15,
       active_sessions: 13,
@@ -103,6 +107,7 @@ const populatedStats: StatsResponses = {
     daily: [
       {
         day,
+        installs: 15,
         active_installs: 12,
         sessions: 16,
         active_sessions: 11,
@@ -346,10 +351,12 @@ describe("analytics views", () => {
     const installs = screen.getByText("Active Installs", { selector: "dt" });
     expect(installs.parentElement).toHaveTextContent("12");
     expect(installs.parentElement).toHaveTextContent("+3");
+    expect(installs.parentElement).toHaveTextContent("of 15 connected");
     expect(screen.getByText("-10 pp")).toBeVisible();
     const active = screen.getByText("Active Sessions", { selector: "dt" });
     expect(active.parentElement).toHaveTextContent("11");
     expect(active.parentElement).toHaveTextContent("-2");
+    expect(active.parentElement).toHaveTextContent("of 16 connected");
     const clients = await screen.findByRole("table", {
       name: "Sessions by client",
     });

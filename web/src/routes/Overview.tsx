@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
+import type { components } from "../api/generated";
 import { overview, sessions, tools } from "../api/queries";
 import { DailyChart } from "../components/charts/DailyChart";
 import { colors } from "../components/charts/theme";
@@ -11,14 +12,16 @@ import { EmptyState } from "../components/ui/QueryStates";
 import { QueryContent, StatsPage } from "../components/ui/StatsPage";
 import type { Days } from "./period";
 
-const metrics = [
-  ["active_installs", "Active Installs"],
-  ["sessions", "Sessions"],
-  ["active_sessions", "Active Sessions"],
+type Totals = components["schemas"]["UsageTotals"];
+
+// The third key is the connected count shown under the active one.
+const metrics: [keyof Totals, string, (keyof Totals)?][] = [
+  ["active_installs", "Active Installs", "installs"],
+  ["active_sessions", "Active Sessions", "sessions"],
   ["mcp_tool_calls", "MCP Tool Calls"],
   ["mcp_error_rate", "MCP Error Rate"],
   ["cli_commands", "CLI Commands"],
-] as const;
+];
 
 const activity = [
   { key: "mcp_calls", label: "MCP calls", color: colors.primary },
@@ -44,17 +47,18 @@ export function Overview() {
       {({ current, previous, daily }) => (
         <>
           <dl className="kpi-grid">
-            {metrics.map(([key, label]) => (
+            {metrics.map(([key, label, connected]) => (
               <KpiCard
                 key={key}
                 label={label}
                 value={current[key]}
                 previous={previous[key]}
+                connected={connected && current[connected]}
                 rate={key === "mcp_error_rate"}
               />
             ))}
           </dl>
-          {current.active_installs ? (
+          {current.installs ? (
             <>
               <div className="overview-grid">
                 <Panel title="Daily Activity" subtitle="Counts by day in UTC">

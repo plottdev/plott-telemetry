@@ -193,6 +193,10 @@ pre {
     overflow-wrap: anywhere;
   }
 
+  .kpi-context {
+    @apply text-xs text-muted;
+  }
+
   .kpi-comparison {
     @apply flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted;
   }

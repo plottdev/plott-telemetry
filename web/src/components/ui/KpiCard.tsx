@@ -9,11 +9,13 @@ export function KpiCard({
   label,
   value,
   previous,
+  connected,
   rate = false,
 }: {
   label: string;
   value: number;
   previous?: number;
+  connected?: number;
   rate?: boolean;
 }) {
   const difference = value - (previous ?? value);
@@ -29,6 +31,9 @@ export function KpiCard({
     <div className="kpi-card">
       <dt>{label}</dt>
       <dd className="kpi-value">{rate ? percent(value) : count(value)}</dd>
+      {connected !== undefined && (
+        <dd className="kpi-context">of {count(connected)} connected</dd>
+      )}
       {previous !== undefined && (
         <dd className="kpi-comparison">
           <span className="delta-badge" data-tone={tone}>

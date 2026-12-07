@@ -264,10 +264,10 @@ async def test_overview_compares_the_same_elapsed_span(session: AsyncSession) ->
 
     overview = await query_overview(session, days=7, now=NOW)
     assert overview.current == UsageTotals(
-        active_installs=1, sessions=1, active_sessions=1, mcp_tool_calls=8
+        installs=1, active_installs=1, sessions=1, active_sessions=1, mcp_tool_calls=8
     )
     assert overview.previous == UsageTotals(
-        active_installs=1, sessions=1, active_sessions=1, mcp_tool_calls=5
+        installs=1, active_installs=1, sessions=1, active_sessions=1, mcp_tool_calls=5
     )
 
 
@@ -283,7 +283,7 @@ async def test_sessions_by_client_separate_connected_active_and_ended(
     session.add_all(
         [
             event(-2, **end("error")),
-            event(-1, **start, mcp_client="claude-code", session_id="4" * 64),
+            event(-1, **start, mcp_client="claude-code", session_id="4" * 64, install_id="c" * 64),
             event(0, **start),
             event(0),
             event(0, **end("stdin")),
@@ -329,6 +329,10 @@ async def test_sessions_by_client_separate_connected_active_and_ended(
     assert (overview.current.sessions, overview.current.active_sessions) == (6, 4)
     assert [(day.sessions, day.active_sessions) for day in overview.daily] == [(1, 0), (5, 4)]
     assert (overview.previous.sessions, overview.previous.active_sessions) == (1, 0)
+    # An install that only connected counts as installed, not as active.
+    assert (overview.current.installs, overview.current.active_installs) == (2, 1)
+    assert [(day.installs, day.active_installs) for day in overview.daily] == [(1, 0), (1, 1)]
+    assert (overview.previous.installs, overview.previous.active_installs) == (1, 0)
 
     # An end reason shares the error_code column and must not read as a tool error.
     (tool,) = await query_mcp_tools(session, days=2, now=NOW)
@@ -450,6 +454,7 @@ async def test_analytics_and_rollups_use_utc_days(session: AsyncSession) -> None
 
     overview = await query_overview(session, **window)
     assert overview.current == UsageTotals(
+        installs=3,
         active_installs=3,
         sessions=4,
         active_sessions=4,
@@ -459,15 +464,26 @@ async def test_analytics_and_rollups_use_utc_days(session: AsyncSession) -> None
         cli_commands=3,
     )
     assert overview.previous == UsageTotals(
-        active_installs=1, sessions=1, active_sessions=1, mcp_tool_calls=19, cli_commands=1
+        installs=1,
+        active_installs=1,
+        sessions=1,
+        active_sessions=1,
+        mcp_tool_calls=19,
+        cli_commands=1,
     )
     assert overview.daily == [
         DailyUsage(
-            day=hour(-3).date(), active_installs=1, sessions=1, active_sessions=1, mcp_calls=9
+            day=hour(-3).date(),
+            installs=1,
+            active_installs=1,
+            sessions=1,
+            active_sessions=1,
+            mcp_calls=9,
         ),
         DailyUsage(day=hour(-2).date()),
         DailyUsage(
             day=hour(-1).date(),
+            installs=2,
             active_installs=2,
             sessions=2,
             active_sessions=2,
@@ -477,6 +493,7 @@ async def test_analytics_and_rollups_use_utc_days(session: AsyncSession) -> None
         ),
         DailyUsage(
             day=TODAY,
+            installs=3,
             active_installs=3,
             sessions=3,
             active_sessions=3,

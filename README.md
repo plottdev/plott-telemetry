@@ -35,7 +35,7 @@ The [MCP guide](docs/mcp.md) covers how the server works, what each tool returns
 
 Five pages read from authenticated `GET /v1/stats/*` endpoints, each filtered by a period kept in the URL:
 
-- **Overview** shows active installs, sessions, and daily activity against the previous period.
+- **Overview** shows active installs and sessions (out of all connected ones), and daily activity against the previous period.
 - **MCP Tools** shows call volume, failure rates, and error codes by tool.
 - **CLI Commands** shows how often each command runs and how often it succeeds.
 - **Environment** breaks installs down by Plott version, MCP client, operating system, architecture, Node.js version, and CI use.

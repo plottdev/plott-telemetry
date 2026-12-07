@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict
 class UsageTotals(BaseModel):
     model_config = ConfigDict(json_schema_serialization_defaults_required=True)
 
+    installs: int = 0
     active_installs: int = 0
     sessions: int = 0
     active_sessions: int = 0
@@ -19,6 +20,7 @@ class DailyUsage(BaseModel):
     model_config = ConfigDict(json_schema_serialization_defaults_required=True)
 
     day: date
+    installs: int = 0
     active_installs: int = 0
     sessions: int = 0
     active_sessions: int = 0

@@ -248,6 +248,11 @@ export interface components {
              */
             day: string;
             /**
+             * Installs
+             * @default 0
+             */
+            installs: number;
+            /**
              * Mcp Calls
              * @default 0
              */
@@ -388,6 +393,11 @@ export interface components {
              * @default 0
              */
             cli_commands: number;
+            /**
+             * Installs
+             * @default 0
+             */
+            installs: number;
             /**
              * Mcp Error Calls
              * @default 0

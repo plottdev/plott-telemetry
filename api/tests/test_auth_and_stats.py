@@ -87,6 +87,7 @@ async def test_bearer_stats(client: AsyncClient, admin_headers: dict[str, str]) 
         results[route] = response.json()
 
     assert results["overview"]["current"] == {
+        "installs": 1,
         "active_installs": 1,
         "sessions": 1,
         "active_sessions": 1,

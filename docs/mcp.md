@@ -18,7 +18,7 @@ Every tool takes one optional argument, `days`: whole UTC days ending today, fro
 
 | Tool | Default `days` | Returns |
 | --- | --- | --- |
-| `get_overview` | 7 | `current` and `previous` totals for the period and the one before it (active installs, sessions, active sessions, MCP calls, errors, error rate, CLI commands), plus a `daily` series |
+| `get_overview` | 7 | `current` and `previous` totals for the period and the one before it (connected and active installs, connected and active sessions, MCP calls, errors, error rate, CLI commands; active means at least one MCP tool call or CLI command), plus a `daily` series |
 | `get_mcp_tool_health` | 7 | Per MCP tool: total, successful, and failed calls, error rate, and counts by error code |
 | `get_cli_usage` | 7 | Per CLI command: total, successful, and failed runs, and success rate |
 | `get_sessions` | 7 | Per MCP client: connected, active, and ended sessions, and counts by end reason |

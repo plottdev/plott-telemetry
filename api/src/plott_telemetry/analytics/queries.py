@@ -69,15 +69,15 @@ async def query_overview(
     day = events.c.day
     current = day >= start_day
     mcp = events.c.event_type == "mcp.tool"
+    active = events.c.event_type.in_(ACTIVE_EVENTS)
     rows = await session.execute(
         select(
             current,
             day,
             func.count(events.c.install_id.distinct()),
+            func.count(events.c.install_id.distinct()).filter(active),
             func.count(events.c.session_id.distinct()),
-            func.count(events.c.session_id.distinct()).filter(
-                events.c.event_type.in_(ACTIVE_EVENTS)
-            ),
+            func.count(events.c.session_id.distinct()).filter(active),
             func.coalesce(func.sum(events.c.count).filter(mcp), 0),
             func.coalesce(func.sum(events.c.count).filter(mcp, events.c.ok.is_(False)), 0),
             func.coalesce(func.sum(events.c.count).filter(events.c.event_type == "cli.command"), 0),
@@ -85,12 +85,23 @@ async def query_overview(
     )
     totals = {True: UsageTotals(), False: UsageTotals()}
     daily: dict[date, DailyUsage] = {}
-    for is_current, bucket, installs, sessions, active, mcp_calls, errors, commands in rows:
+    for (
+        is_current,
+        bucket,
+        installs,
+        active_installs,
+        sessions,
+        active_sessions,
+        mcp_calls,
+        errors,
+        commands,
+    ) in rows:
         if bucket is None:
             totals[is_current] = UsageTotals(
-                active_installs=installs,
+                installs=installs,
+                active_installs=active_installs,
                 sessions=sessions,
-                active_sessions=active,
+                active_sessions=active_sessions,
                 mcp_tool_calls=mcp_calls,
                 mcp_error_calls=errors,
                 mcp_error_rate=_rate(errors, mcp_calls),
@@ -99,9 +110,10 @@ async def query_overview(
         elif is_current:
             daily[bucket] = DailyUsage(
                 day=bucket,
-                active_installs=installs,
+                installs=installs,
+                active_installs=active_installs,
                 sessions=sessions,
-                active_sessions=active,
+                active_sessions=active_sessions,
                 mcp_calls=mcp_calls,
                 mcp_errors=errors,
                 cli_commands=commands,
